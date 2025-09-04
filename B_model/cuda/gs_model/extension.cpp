@@ -1,0 +1,16 @@
+#include <stdio.h>
+#include <torch/extension.h>
+#include <pybind11/pybind11.h>
+#include <torch/torch.h>
+// 包含下面需要链接函数的头文件
+#include "python_port.h"
+
+// Python 绑定接口
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+{
+    m.def("init_GPU_memory", &init_GPU_memory_CUDA);
+    m.def("process_gs_for_render", &process_gs_for_render_CUDA);
+    m.def("gs_index_for_render", &gs_index_for_render_CUDA);
+    m.def("render_images_fw", &render_images_FW_CUDA);
+    m.def("render_images_bw", &render_images_BW_CUDA);
+}

@@ -1,0 +1,1 @@
+from .nerf_enc import SinCosEmbedding

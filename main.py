@@ -1,0 +1,217 @@
+import argparse
+import setproctitle
+import logging
+import torch
+import random
+import os 
+import torchvision
+
+import torch.nn as nn
+import numpy as np
+
+from tqdm import tqdm
+
+from B_model import GS_Model
+from B_model import NeRF_Model
+from B_config import Load_config
+from B_dataset import Patch_dataset
+from B_optimizer import Align_Optimizer
+from B_loss import Loss_Function
+from B_utils import Log_config
+from B_utils import Tensorboard_config
+from B_utils import Patch_Func
+
+class Alignment_Engine(object):
+    def __init__(self, system_info):
+        self.system_info = system_info
+        # 初始化Tensorboard
+        self.tblogger = Tensorboard_config(self.system_info).tblogger
+        # 生成训练数据
+        self.patch_data = Patch_dataset(self.system_info)
+        # 生成优化器
+        self.opt_tools = Align_Optimizer(self.system_info)
+        # 生成损失函数
+        self.loss_func = Loss_Function(self.system_info, self.tblogger)
+        # 读取参数
+        self.total_step = self.system_info["total_step"]
+        self.patch_numb = self.system_info["patch_numb"]
+        self.total_step = self.system_info["total_step"]
+        self.fix_first = self.system_info["fix_first"]
+        self.save_video = self.system_info['video']
+        self.device = self.system_info['device']
+        self.save_step = self.system_info['save_step']
+        # 图像和patch的尺寸信息
+        self.img_h, self.img_w = self.patch_data.img_h, self.patch_data.img_w
+        self.p_h, self.p_w = self.patch_data.p_h, self.patch_data.p_w
+        # patch像素归一化坐标 [N, p_h*p_w, 2]
+        self.init_grids = self.patch_data.init_grids.to(self.device)
+        # corners归一化坐标
+        self.init_corners = self.patch_data.init_corners.to(self.device)
+        # 全图像素归一化坐标 [1, h*w, 2]
+        self.init_full_grids = self.patch_data.init_full_grids.to(self.device)
+        # 真值RGB
+        self.gt_patches = self.patch_data.gt_patches.to(self.device)
+        # 真值se3噪声
+        self.gt_noise = self.patch_data.gt_noise
+        # 如果保存视频，视频的缓存容器
+        self.video_frames = []
+        # 可学习参数：刚体变换
+        self.lie_groups = self.register_params_Rigid(self.device)        
+        # 例化模型, 并将相应的可学习参数放进优化器
+        if self.system_info['cfg_type'] == "NeRF":
+            self.model = NeRF_Model(self.system_info).to(self.device)
+            # 包含两部分信息，一部分模型的，一部分位姿的
+            self.optimizer = self.opt_tools.generate_optimizer_NeRF(self.model, self.lie_groups)
+        # 例化模型, 并将相应的可学习参数放进优化器
+        if self.system_info['cfg_type'] == "3D_GS":
+            self.model = GS_Model(self.system_info, self.img_h, self.img_w).to(self.device)
+            # 包含两部分信息，一部分模型的，一部分位姿的
+            self.optimizer = self.opt_tools.generate_optimizer_GS(self.model, self.lie_groups)
+
+        # 使用真值位姿
+        self.use_gt_pose = True
+
+    # 训练过程
+    def forward(self):
+        logging.info('Start Training...')
+        # 初始化进度条
+        progress_bar = tqdm(total = self.total_step, desc='Training:',
+                bar_format='{desc} |{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt} {postfix}]', ncols=140)
+        for step in range(self.total_step):
+            # 损失累加量
+            self.optimizer.zero_grad()
+            step_r = step / self.total_step
+            # 对标准batch坐标进行几何变换
+            trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
+            # 训练patches和变换
+            # 输出尺寸 [B, 3, PH, PW]
+            
+            pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r)
+            
+            # pd_patches = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r)
+
+            # 损失数值
+            loss_value = self.loss_func(pd_patches, self.gt_patches)
+            # 反向传播
+            loss_value.backward()
+            # 如果跑的模型是3D-GS的话，需要克隆和合并高斯点
+            # if self.system_info['cfg_type'] == "3D_GS":
+            #     self.model.densify_and_prune(step)
+            # 更新梯度信息
+            self.optimizer.step()
+            # 保存训练的中间结果
+            self.save_for_visualize(step, step_r)
+            # # 更新进度条
+            progress_bar.set_postfix_str('AveLoss:{:^7.9f}'.format(loss_value))
+            progress_bar.update()
+
+    # 获取当前经过空间变换后的结果
+    # input_xy_norm: [B, X, 2]
+    def get_current_transform(self, input_xy_norm, use_gt=False):
+        if self.system_info['noise_mode'] == "rigid":
+            # 如果用真值，就直接变换
+            if use_gt:
+                return Patch_Func.warp_grid_rigid(input_xy_norm, self.gt_noise.to(self.device))
+            # 固定数据
+            if self.fix_first:
+                self.se2_tt.data[0] = 0. 
+                self.se2_rr.data[0] = 0.
+            # [B, 3]
+            cur_se2_param = torch.cat([self.se2_tt, self.se2_rr], dim=-1)
+            # 对标准输入做当前可学习参数的变换
+            # 输出 [B, C, 2]
+            trans_xy = Patch_Func.warp_grid_rigid(input_xy_norm, cur_se2_param)
+            
+        return trans_xy
+
+    # 注册可学习参数
+    def register_params_Rigid(self, device):
+        # 初始化可学习参数
+        self.se2_rr = nn.Parameter(torch.zeros((self.patch_numb, 1), device=device, requires_grad=True))
+        self.se2_tt = nn.Parameter(torch.zeros((self.patch_numb, 2), device=device, requires_grad=True))
+        # 学习速率
+        self.tt_lr = self.system_info["lr_trans"]
+        self.rr_lr = self.system_info["lr_rot"]
+        # 合并成参数组
+        param_groups = [{"params":self.se2_tt, 'lr': self.tt_lr, "name": "se2_tt"},
+                        {"params":self.se2_rr, 'lr': self.rr_lr, "name": "se2_rr"}]
+        return param_groups
+
+    # 保存并且可视化
+    @torch.no_grad()
+    def save_for_visualize(self, step, step_r):
+        # 如果没有保存路径，就创建路径
+        os.makedirs(self.patch_data.save_path, exist_ok=True)
+        # 如果需要保存视频，那每一帧都存
+        if self.save_video:
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            # 转成numpy并且保存
+            np_images = (dashboard.permute(1, 2, 0).cpu().detach().numpy()) * 255
+            self.video_frames += [np_images.clip(0, 255).astype("uint8")]            
+        
+        # 按指定间隔保存图像
+        if (step % self.save_step == 0):
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            # 保存图像
+            torchvision.utils.save_image(dashboard, img_save_path)
+        
+        # 训练的最后一轮也需要保存, 如果还需要保存视频，就写入MP4
+        if (step == (self.total_step - 1)):
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            # 保存图像
+            torchvision.utils.save_image(dashboard, img_save_path)
+            # 保存视频
+            if self.save_video:
+                self.patch_data.save_video(self.video_frames)
+
+    # 综合所有数据合并成结果图像, 方便保存查看，或者合并视频
+    @torch.no_grad()
+    def generate_dashboard_image(self, step, step_r):
+        # 全图渲染
+        pd_entire_imgs = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r).detach().cpu().squeeze(0)
+        # patches渲染
+        pd_patches = self.model(self.init_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach().cpu()
+        # 保存信息生成
+        # final_board: 合并之后的面板图像
+        # img_save_path: 图像的保存路径
+        final_board, img_save_path = self.patch_data.generate_results_for_save(step, 
+                                                                                self.get_current_transform(self.init_corners,
+                                                                                                           use_gt=self.use_gt_pose).detach(),
+                                                                                pd_entire_imgs, pd_patches)
+        return final_board, img_save_path
+
+if __name__ == "__main__":
+    # 配置log信息
+    Log_config()
+    # 读取参数
+    parser = argparse.ArgumentParser()
+    # 指定配置文件
+    parser.add_argument("--config", type=str, 
+                        default="A_config_files/3D_GS.yaml")
+    # parser.add_argument("--config", type=str, 
+    #                     default="A_config_files/NeRF.yaml")
+    # 开启tensorboard
+    parser.add_argument('--tensorboard', action='store_true',
+                        help='use tensorboard tools to show training results')
+    args = parser.parse_args()
+    # 读取配置
+    config_info = Load_config(args)
+    # 生成系统参数
+    sys_param = config_info.system_info
+    
+    # 设置进程名字
+    setproctitle.setproctitle("GaoYu_2D_{}".format(sys_param["exp_name"]))
+    
+    # 固定随机数
+    torch.manual_seed(sys_param["seed"])
+    np.random.seed(sys_param["seed"])
+    random.seed(sys_param["seed"])
+
+    # 打印所有的配置参数
+    logging.info("System Parameters:\n {}".format(sys_param))
+
+    # 初始化引擎
+    align_exp = Alignment_Engine(sys_param)
+
+    # 启动函数
+    align_exp.forward()
