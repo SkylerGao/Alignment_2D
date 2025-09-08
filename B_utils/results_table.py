@@ -24,15 +24,11 @@ class Evaluate_Table(object):
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=UserWarning)
             self.lpips_loss = lpips.LPIPS(net="alex").to(self.device)
-
-        # # 对齐方式（默认是居中）
-        # self.show_table.align["Name"] = "l"   # Name 左对齐
-        # self.show_table.align["Score"] = "r"  # Score 右对齐
-
+        
     # 生成渲染性能结果
     # img_pd: [[B, 3, H, W], [B, 3, H, W], ....]
     # img_gt: [B, 3, H, W]
-    def generate_eval_results(self, img_pd, img_gt):
+    def eval_render(self, img_pd, img_gt):
         # 需要循环的轮数
         rounds = len(img_pd)
         # 缓存容器
@@ -64,22 +60,28 @@ class Evaluate_Table(object):
             cur_psnr_score = float(cur_psnr_score)
             cur_ssim_score = float(cur_ssim_score)
             cur_lpips_score = float(cur_lpips_score)
-            # 添加进表格
-            self.show_table.add_row([cur_step, f"{cur_psnr_score:.4f}", f"{cur_ssim_score:.4f}", f"{cur_lpips_score:.4f}", "-", "-"])
             # 保存分数
             psnr_score  += [cur_psnr_score]
             ssim_score  += [cur_ssim_score]
             lpips_score += [cur_lpips_score]
-
+        
         ave_psnr = torch.tensor(psnr_score).mean()
         ave_ssim = torch.tensor(ssim_score).mean()
         ave_lpips = torch.tensor(lpips_score).mean()
-
-        self.show_table.add_row(["AVE", f"{ave_psnr:.4f}", f"{ave_ssim:.4f}", f"{ave_lpips:.4f}", "-", "-"])
-
-        print("\n", self.show_table)
+        
+        psnr_score += [float(ave_psnr)]
+        ssim_score += [float(ave_ssim)]
+        lpips_score += [float(ave_lpips)]
 
         return psnr_score, ssim_score, lpips_score
+
+    # 生成刚体估计性能评估
+    def eval_rigid(self, rot_pd, trans_pd, rot_gt, trans_gt):
+        # 计算误差 [N+1] 的列表
+        ate_loss = self.compute_ATE(trans_pd, trans_gt)
+        rot_loss = self.compute_ROT(rot_pd, rot_gt)
+        
+        return ate_loss, rot_loss
 
     @torch.no_grad()
     def ssim_score(self, image_pred, image_gt):
@@ -104,47 +106,35 @@ class Evaluate_Table(object):
             return value
         return -10*torch.log10(mse(image_pred, image_gt, valid_mask, reduction))
 
-    # def compute_ATE(gt, pred):
-    #     """Compute RMSE of ATE
-    #     Args:
-    #         gt: ground-truth poses
-    #         pred: predicted poses
-    #     """
-    #     errors = []
+    @torch.no_grad()
+    def compute_ATE(self, trans_pd, trans_gt):
+        errors = []
+        for i in range(trans_gt.shape[0]):
+            gt_xyz = trans_gt[i]   # [B, 2] 
+            pred_xyz = trans_pd[i] # [B, 2] 
+            align_err = gt_xyz - pred_xyz
+            single_error = torch.sqrt(torch.sum(align_err ** 2))
+            errors.append(float(single_error))
+        # 合并
+        ave_ate = torch.sqrt(torch.mean(torch.tensor(errors) ** 2))
+        errors += [float(ave_ate)]
 
-    #     for i in range(len(pred)):
-    #         # cur_gt = np.linalg.inv(gt_0) @ gt[i]
-    #         cur_gt = gt[i]
-    #         gt_xyz = cur_gt[:3, 3] 
+        return errors
 
-    #         # cur_pred = np.linalg.inv(pred_0) @ pred[i]
-    #         cur_pred = pred[i]
-    #         pred_xyz = cur_pred[:3, 3]
+    @torch.no_grad()
+    def compute_ROT(self, rot_pd, rot_gt):
+        angle_errors = []
+        for i in range(rot_gt.shape[0]):
+            gt_R = rot_gt[i] # [B, 2, 2]
+            pd_R = rot_pd[i] # [B, 2, 2]
+            R_err = pd_R @ gt_R.permute(0, 2, 1) # [B, 2, 2]
+            trace = R_err[:, 0, 0] + R_err[:, 1, 1] # [B]
+            # 注意2D和3D空间的公式不同
+            cos_theta = torch.clip(trace / 2.0, -1.0, 1.0)
+            angle_rad = torch.arccos(cos_theta) # [B]
+            angle_deg = angle_rad * 180.0 / torch.pi # [B]
+            angle_errors.append(float(angle_deg.mean()))
+        ave_rot = torch.mean(torch.tensor(angle_errors))
+        angle_errors += [float(ave_rot)]
 
-    #         align_err = gt_xyz - pred_xyz
-
-    #         errors.append(np.sqrt(np.sum(align_err ** 2)))
-    #     ate = np.sqrt(np.mean(np.asarray(errors) ** 2)) 
-    #     return ate
-
-    # def compute_R(gt, pred):
-    #     """
-    #     R_est, R_gt: numpy arrays of shape (N, 3, 3)
-    #     Returns: mean rotation error in degrees
-    #     """
-    #     angle_errors = []
-    #     for i in range(len(pred)):
-    #         cur_gt = gt[i]
-    #         gt_R = cur_gt[:3, :3] 
-
-    #         cur_pred = pred[i]
-    #         pred_R = cur_pred[:3, :3]
-
-    #         R_err = pred_R @ gt_R.T
-    #         trace = np.trace(R_err)
-    #         cos_theta = np.clip((trace - 1) / 2.0, -1.0, 1.0)
-    #         angle_rad = np.arccos(cos_theta)
-    #         angle_deg = np.degrees(angle_rad)
-    #         angle_errors.append(angle_deg)
-
-    #     return np.mean(angle_errors)
+        return angle_errors

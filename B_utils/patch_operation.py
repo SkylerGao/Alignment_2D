@@ -147,33 +147,3 @@ class Patch_Func:
                               torch.cat([theta.sin(),theta.cos()],dim=-1)],dim=-2)
         R = thetax
         return R
-
-    @staticmethod
-    def se2_to_SE2(shift, theta): # [...,3]
-
-        def taylor_A(x,nth=10):
-            # Taylor expansion of sin(x)/x
-            ans = torch.zeros_like(x)
-            denom = 1.
-            for i in range(nth+1):
-                if i>0: denom *= (2*i)*(2*i+1)
-                ans = ans+(-1)**i*x**(2*i)/denom
-            return ans
-    
-        def taylor_B(x,nth=10):
-            # Taylor expansion of (1-cos(x))/x
-            ans = torch.zeros_like(x)
-            denom = 1.
-            for i in range(nth+1):
-                denom *= (2*i+1)*(2*i+2)
-                ans = ans+(-1)**i*x**(2*i+1)/denom
-            return ans
-    
-        A = taylor_A(theta)
-        B = taylor_B(theta)
-        V = torch.stack([torch.cat([A,-B],dim=-1),
-                         torch.cat([B,A],dim=-1)],dim=-2)
-        R = Patch_Func.so2_to_SO2(theta)
-        Rt = torch.cat([R, V@shift[...,None]],dim=-1)
-        
-        return Rt

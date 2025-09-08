@@ -57,12 +57,13 @@ class Alignment_Engine(object):
         self.init_full_grids = self.patch_data.init_full_grids.to(self.device)
         # 真值RGB
         self.gt_patches = self.patch_data.gt_patches.to(self.device)
-        # 真值se3噪声
+        # 真值se3噪声 [N, 3]
         self.gt_noise = self.patch_data.gt_noise
         # 如果保存视频，视频的缓存容器
         self.video_frames = []
         # 如果保存性能分数，需要保存训练过程的缓存图片
         self.step_patches = []
+        self.step_se3 = []
         # 可学习参数：刚体变换
         self.lie_groups = self.register_params_Rigid(self.device)        
         # 例化模型, 并将相应的可学习参数放进优化器
@@ -85,7 +86,7 @@ class Alignment_Engine(object):
         logging.info('Start Training...')
         # 初始化进度条
         progress_bar = tqdm(total = self.total_step, desc='Training:',
-                bar_format='{desc} |{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt} {postfix}]', ncols=140)
+                bar_format='{desc} |{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt} {postfix}]', ncols=100)
         for step in range(self.total_step):
             # 损失累加量
             self.optimizer.zero_grad()
@@ -105,14 +106,14 @@ class Alignment_Engine(object):
             # 更新梯度信息
             self.optimizer.step()
             # 保存训练的中间结果
-            self.save_for_scores_and_visualize(step, step_r, self.step_patches)
+            self.save_for_scores_and_visualize(step, step_r, self.step_patches, self.step_se3)
             # # 更新进度条
             progress_bar.set_postfix_str('AveLoss:{:^7.9f}'.format(loss_value))
             progress_bar.update()
         # 关闭进度条    
         progress_bar.close()
         # 输出性能参数结果
-        self.generate_eval_results(self.step_patches, self.gt_patches)
+        self.generate_eval_results(self.step_patches, self.gt_patches, self.step_se3, self.gt_noise)
 
     # 获取当前经过空间变换后的结果
     # input_xy_norm: [B, X, 2]
@@ -120,7 +121,8 @@ class Alignment_Engine(object):
         if self.system_info['noise_mode'] == "rigid":
             # 如果用真值，就直接变换
             if use_gt:
-                return Patch_Func.warp_grid_rigid(input_xy_norm, self.gt_noise.to(self.device))
+                trans_xy = Patch_Func.warp_grid_rigid(input_xy_norm, self.gt_noise.to(self.device))
+                return trans_xy
             # 固定数据
             if self.fix_first:
                 self.se2_tt.data[0] = 0. 
@@ -148,12 +150,12 @@ class Alignment_Engine(object):
 
     # 保存并且可视化
     @torch.no_grad()
-    def save_for_scores_and_visualize(self, step, step_r, step_patches):
+    def save_for_scores_and_visualize(self, step, step_r, step_patches, step_se3):
         # 如果没有保存路径，就创建路径
         os.makedirs(self.patch_data.save_path, exist_ok=True)
         # 如果需要保存视频，那每一帧都存
         if self.save_video:
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
             # 转成numpy并且保存
             np_images = (dashboard.permute(1, 2, 0).cpu().detach().numpy()) * 255
             self.video_frames += [np_images.clip(0, 255).astype("uint8")]            
@@ -161,30 +163,37 @@ class Alignment_Engine(object):
         # 按指定间隔保存图像
         if (step % self.save_step == 0):
             dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
+            # 保存位姿信息
+            step_se3 += [torch.cat([self.se2_tt, self.se2_rr], dim=-1)]
             # 保存图像
             torchvision.utils.save_image(dashboard, img_save_path)
         
         # 训练的最后一轮也需要保存, 如果还需要保存视频，就写入MP4
         if (step == (self.total_step - 1)):
             dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
+            # 保存位姿信息
+            step_se3 += [torch.cat([self.se2_tt, self.se2_rr], dim=-1)]
             # 保存图像
             torchvision.utils.save_image(dashboard, img_save_path)
             # 保存视频
             if self.save_video:
                 self.patch_data.save_video(self.video_frames)
+
         # 更新容器
         self.step_patches = step_patches
+        self.step_se3 = step_se3
 
     # 综合所有数据合并成结果图像, 方便保存查看，或者合并视频
     @torch.no_grad()
-    def generate_dashboard_image(self, step, step_r, step_patches):
+    def generate_dashboard_image(self, step, step_r, step_patches=None):
         # 全图渲染
         pd_entire_imgs = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r).detach().cpu().squeeze(0)
         # patches渲染
         trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
         pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach()
         # 缓存结果
-        step_patches += [pd_patches]
+        if step_patches is not None:
+            step_patches += [pd_patches]
         pd_patches_cpu = pd_patches.cpu()
         # 保存信息生成
         # final_board: 合并之后的面板图像
@@ -197,10 +206,36 @@ class Alignment_Engine(object):
     # 生成重建的评估结果
     # list_patches: 长度为N的list, 尺寸 N * [N, 3, H, W]
     # gt_patch: 真值patch, 尺寸 [N, 3, H, W]
-    # def generate_eval_results(self, list_patches, gt_patch, list_rot, gt_rot):
-    def generate_eval_results(self, list_patches, gt_patch):
+    @torch.no_grad()
+    def generate_eval_results(self, list_patches, gt_patch, list_se3, gt_se3):
         # 生成patch的渲染质量结果
-        psnr_score,  ssim_score, lpips_score = self.eval_tool.generate_eval_results(list_patches, gt_patch)
+        psnr_score,  ssim_score, lpips_score = self.eval_tool.eval_render(list_patches, gt_patch)
+        # 生成刚体变换的评估结果
+        pd_theta = torch.stack([cur_se3[:, 2:] for cur_se3 in list_se3], dim=0)
+        # [N, B, 2, 2]
+        rot_pd = Patch_Func.so2_to_SO2(pd_theta).to(self.device)
+        # [N, B, 2, 2]
+        rot_gt = Patch_Func.so2_to_SO2(gt_se3[:, 2:])[None].repeat(len(list_se3), 1, 1, 1).to(self.device)
+        # [N, B, 2]
+        trans_pd = torch.stack([cur_se3[:, :2] for cur_se3 in list_se3], dim=0).to(self.device)
+        # [N, B, 2]
+        trans_gt = gt_se3[:, :2][None].repeat(len(list_se3), 1, 1).to(self.device)
+        # 评估刚体运动性能
+        ate_score, rot_score = self.eval_tool.eval_rigid(rot_pd, trans_pd, rot_gt, trans_gt)
+        
+        assert len(psnr_score) == len(ssim_score) == len(lpips_score) == len(ate_score) == len(rot_score)
+        # 添加数据进表格
+        for ii in range(len(psnr_score)):
+            cur_step = self.save_step * ii
+            self.eval_tool.show_table.add_row([cur_step, 
+                                               f"{psnr_score[ii]:.6f}", 
+                                               f"{ssim_score[ii]:.6f}", 
+                                               f"{lpips_score[ii]:.6f}", 
+                                               f"{rot_score[ii]:.6f}", 
+                                               f"{ate_score[ii]:.6f}"])
+
+        print("\n", self.eval_tool.show_table)
+
         logging.info("Training Finish ... ")
 
 
