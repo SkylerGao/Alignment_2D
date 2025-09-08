@@ -21,7 +21,7 @@ experiment:
     # 噪声添加的模式，包括 "rigid", 暂未实现："Homography"
     noise_mode: "rigid"
     # 总训练轮数
-    total_step: 5000
+    total_step: 10000
     # 训练过程中保存预测图片的间隔轮数
     save_step: 500
     # patch数量(最大支持10个) 

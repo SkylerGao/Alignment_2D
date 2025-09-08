@@ -4,8 +4,8 @@ from torch.utils.cpp_extension import load
 
 # 只编译4090平台
 os.environ["TORCH_CUDA_ARCH_LIST"] = "8.6"
-os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
-os.environ["TORCH_USE_CUDA_DSA"] = "1"
+# os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
+# os.environ["TORCH_USE_CUDA_DSA"] = "1"
 
 # 配置路径为相对路径, 这样方便迁移
 # 获取当前.py文件的路径

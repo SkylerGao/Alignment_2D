@@ -21,6 +21,7 @@ from B_loss import Loss_Function
 from B_utils import Log_config
 from B_utils import Tensorboard_config
 from B_utils import Patch_Func
+from B_utils import Evaluate_Table
 
 class Alignment_Engine(object):
     def __init__(self, system_info):
@@ -33,6 +34,8 @@ class Alignment_Engine(object):
         self.opt_tools = Align_Optimizer(self.system_info)
         # 生成损失函数
         self.loss_func = Loss_Function(self.system_info, self.tblogger)
+        # 评估结果计算
+        self.eval_tool = Evaluate_Table(self.system_info)
         # 读取参数
         self.total_step = self.system_info["total_step"]
         self.patch_numb = self.system_info["patch_numb"]
@@ -58,6 +61,8 @@ class Alignment_Engine(object):
         self.gt_noise = self.patch_data.gt_noise
         # 如果保存视频，视频的缓存容器
         self.video_frames = []
+        # 如果保存性能分数，需要保存训练过程的缓存图片
+        self.step_patches = []
         # 可学习参数：刚体变换
         self.lie_groups = self.register_params_Rigid(self.device)        
         # 例化模型, 并将相应的可学习参数放进优化器
@@ -70,7 +75,7 @@ class Alignment_Engine(object):
             # 包含两部分信息，一部分模型的，一部分位姿的
             self.optimizer = self.opt_tools.generate_optimizer_BARF(self.model, self.lie_groups)
         # 例化模型, 并将相应的可学习参数放进优化器
-        if self.system_info['cfg_type'] == "3D_GS":
+        if self.system_info['cfg_type'] == "3DGS":
             self.model = GS_Model(self.system_info, self.img_h, self.img_w).to(self.device)
             # 包含两部分信息，一部分模型的，一部分位姿的
             self.optimizer = self.opt_tools.generate_optimizer_GS(self.model, self.lie_groups)
@@ -95,15 +100,19 @@ class Alignment_Engine(object):
             # 反向传播
             loss_value.backward()
             # 如果跑的模型是3D-GS的话，需要克隆和合并高斯点
-            # if self.system_info['cfg_type'] == "3D_GS":
+            # if self.system_info['cfg_type'] == "3DGS":
             #     self.model.densify_and_prune(step)
             # 更新梯度信息
             self.optimizer.step()
             # 保存训练的中间结果
-            self.save_for_visualize(step, step_r)
+            self.save_for_scores_and_visualize(step, step_r, self.step_patches)
             # # 更新进度条
             progress_bar.set_postfix_str('AveLoss:{:^7.9f}'.format(loss_value))
             progress_bar.update()
+        # 关闭进度条    
+        progress_bar.close()
+        # 输出性能参数结果
+        self.generate_eval_results(self.step_patches, self.gt_patches)
 
     # 获取当前经过空间变换后的结果
     # input_xy_norm: [B, X, 2]
@@ -139,50 +148,61 @@ class Alignment_Engine(object):
 
     # 保存并且可视化
     @torch.no_grad()
-    def save_for_visualize(self, step, step_r):
+    def save_for_scores_and_visualize(self, step, step_r, step_patches):
         # 如果没有保存路径，就创建路径
         os.makedirs(self.patch_data.save_path, exist_ok=True)
         # 如果需要保存视频，那每一帧都存
         if self.save_video:
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
             # 转成numpy并且保存
             np_images = (dashboard.permute(1, 2, 0).cpu().detach().numpy()) * 255
             self.video_frames += [np_images.clip(0, 255).astype("uint8")]            
         
         # 按指定间隔保存图像
         if (step % self.save_step == 0):
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
             # 保存图像
             torchvision.utils.save_image(dashboard, img_save_path)
         
         # 训练的最后一轮也需要保存, 如果还需要保存视频，就写入MP4
         if (step == (self.total_step - 1)):
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
             # 保存图像
             torchvision.utils.save_image(dashboard, img_save_path)
             # 保存视频
             if self.save_video:
                 self.patch_data.save_video(self.video_frames)
+        # 更新容器
+        self.step_patches = step_patches
 
     # 综合所有数据合并成结果图像, 方便保存查看，或者合并视频
     @torch.no_grad()
-    def generate_dashboard_image(self, step, step_r):
+    def generate_dashboard_image(self, step, step_r, step_patches):
         # 全图渲染
         pd_entire_imgs = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r).detach().cpu().squeeze(0)
         # patches渲染
         trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
-        pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach().cpu()
+        pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach()
+        # 缓存结果
+        step_patches += [pd_patches]
+        pd_patches_cpu = pd_patches.cpu()
         # 保存信息生成
         # final_board: 合并之后的面板图像
         # img_save_path: 图像的保存路径
         trans_corners = self.get_current_transform(self.init_corners,use_gt=self.use_gt_pose).detach().cpu()
-        final_board, img_save_path = self.patch_data.generate_results_for_save(step, trans_corners, pd_entire_imgs, pd_patches)
-        
+        final_board, img_save_path = self.patch_data.generate_results_for_save(step, trans_corners, pd_entire_imgs, pd_patches_cpu)
+
         return final_board, img_save_path
 
     # 生成重建的评估结果
-    def generate_eval_results(self):
-        pass
+    # list_patches: 长度为N的list, 尺寸 N * [N, 3, H, W]
+    # gt_patch: 真值patch, 尺寸 [N, 3, H, W]
+    # def generate_eval_results(self, list_patches, gt_patch, list_rot, gt_rot):
+    def generate_eval_results(self, list_patches, gt_patch):
+        # 生成patch的渲染质量结果
+        psnr_score,  ssim_score, lpips_score = self.eval_tool.generate_eval_results(list_patches, gt_patch)
+        logging.info("Training Finish ... ")
+
 
 if __name__ == "__main__":
     # 配置log信息
@@ -190,8 +210,10 @@ if __name__ == "__main__":
     # 读取参数
     parser = argparse.ArgumentParser()
     # 指定配置文件
+    # 三种类型："3DGS", "NeRF", "BARF"
+    cur_type = "BARF"
     parser.add_argument("--config", type=str, 
-                        default="A_config_files/BARF.yaml")
+                        default="A_config_files/{}.yaml".format(cur_type))
     # 开启tensorboard
     parser.add_argument('--tensorboard', action='store_true',
                         help='use tensorboard tools to show training results')
