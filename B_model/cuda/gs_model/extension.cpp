@@ -8,7 +8,9 @@
 // Python 绑定接口
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
 {
-    m.def("init_GPU_memory", &init_GPU_memory_CUDA);
+    m.def("clip_GPU_for_workers", &clip_GPU_for_workers_CUDA);
+    m.def("init_GPU_memory_fw", &init_GPU_memory_fw_CUDA);
+    m.def("init_GPU_memory_bw", &init_GPU_memory_bw_CUDA);
     m.def("process_gs_for_render", &process_gs_for_render_CUDA);
     m.def("gs_index_for_render", &gs_index_for_render_CUDA);
     m.def("render_images_fw", &render_images_FW_CUDA);

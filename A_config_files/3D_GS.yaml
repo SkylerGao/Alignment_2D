@@ -23,23 +23,23 @@ experiment:
     # 总训练轮数
     total_step: 3000
     # 训练过程中保存预测图片的间隔轮数
-    save_step: 100
+    save_step: 500
     # patch数量(最大支持10个) 
-    patch_numb: 1
+    patch_numb: 5
     # patch的大小(像素)
     patch_h: 250
     patch_w: 250
     # 旋转噪声范围(-180度到+180度)
-    theta_min: -10.
-    theta_max: +10.
+    theta_min: -50.
+    theta_max: +50.
     # 平移噪声范围(-1.0到+1.0百分比系数)
     trans_min: -0.1
     trans_max: +0.1
     # 是否固定第一个标准框
     fix_first: True
     # 学习速率
-    lr_rot: 0.001
-    lr_trans: 0.0001
+    lr_rot: 0.0005
+    lr_trans: 0.0002
     lr_rgb: 0.005
     lr_opa: 0.005
     lr_conic: 0.005
@@ -59,7 +59,7 @@ experiment:
 #################################### 模型配置 ####################################
 model:
     # 3D高斯随机初始化高斯球的数量
-    gs_numb: 20000
+    gs_numb: 30000
     # 背景颜色
     bg_color: [1.0, 1.0, 1.0]
 #################################### 自定义功能信息 ####################################

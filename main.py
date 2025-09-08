@@ -40,6 +40,8 @@ class Alignment_Engine(object):
         self.save_video = self.system_info['video']
         self.device = self.system_info['device']
         self.save_step = self.system_info['save_step']
+        # 是否使用真值位姿，不进行位姿学习
+        self.use_gt_pose = False
         # 图像和patch的尺寸信息
         self.img_h, self.img_w = self.patch_data.img_h, self.patch_data.img_w
         self.p_h, self.p_w = self.patch_data.p_h, self.patch_data.p_w
@@ -68,9 +70,6 @@ class Alignment_Engine(object):
             # 包含两部分信息，一部分模型的，一部分位姿的
             self.optimizer = self.opt_tools.generate_optimizer_GS(self.model, self.lie_groups)
 
-        # 使用真值位姿
-        self.use_gt_pose = True
-
     # 训练过程
     def forward(self):
         logging.info('Start Training...')
@@ -85,11 +84,7 @@ class Alignment_Engine(object):
             trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
             # 训练patches和变换
             # 输出尺寸 [B, 3, PH, PW]
-            
             pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r)
-            
-            # pd_patches = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r)
-
             # 损失数值
             loss_value = self.loss_func(pd_patches, self.gt_patches)
             # 反向传播
@@ -170,14 +165,14 @@ class Alignment_Engine(object):
         # 全图渲染
         pd_entire_imgs = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r).detach().cpu().squeeze(0)
         # patches渲染
-        pd_patches = self.model(self.init_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach().cpu()
+        trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
+        pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach().cpu()
         # 保存信息生成
         # final_board: 合并之后的面板图像
         # img_save_path: 图像的保存路径
-        final_board, img_save_path = self.patch_data.generate_results_for_save(step, 
-                                                                                self.get_current_transform(self.init_corners,
-                                                                                                           use_gt=self.use_gt_pose).detach(),
-                                                                                pd_entire_imgs, pd_patches)
+        trans_corners = self.get_current_transform(self.init_corners,use_gt=self.use_gt_pose).detach().cpu()
+        final_board, img_save_path = self.patch_data.generate_results_for_save(step, trans_corners, pd_entire_imgs, pd_patches)
+        
         return final_board, img_save_path
 
 if __name__ == "__main__":

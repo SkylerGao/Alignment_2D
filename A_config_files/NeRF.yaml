@@ -30,8 +30,8 @@ experiment:
     patch_h: 250
     patch_w: 250
     # 旋转噪声范围(-180度到+180度)
-    theta_min: -10.
-    theta_max: +10.
+    theta_min: -90.
+    theta_max: +90.
     # 平移噪声范围(-1.0到+1.0百分比系数)
     trans_min: -0.1
     trans_max: +0.1
