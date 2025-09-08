@@ -2,7 +2,7 @@
 project:
     cfg_type: "3D_GS"
     # 当前运行的实验名称，影响保存和显卡显示的进程
-    exp_name: "2D_Alignment_3D_GS"
+    exp_name: "3D_GS_2D_Alignment"
     # 数据源路径(图片分辨率不能超过4K)
     source_path: "/home/gaoyu/Alignment_2D/A_images"
     # 使用图片的名称
@@ -21,8 +21,9 @@ experiment:
     # 噪声添加的模式，包括 "rigid", 暂未实现："Homography"
     noise_mode: "rigid"
     # 总训练轮数
-    total_step: 3000
+    total_step: 5000
     # 训练过程中保存预测图片的间隔轮数
+    # 同时存储相应的评价指标计算结果
     save_step: 500
     # patch数量(最大支持10个) 
     patch_numb: 5

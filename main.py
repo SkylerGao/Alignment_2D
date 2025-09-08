@@ -13,6 +13,7 @@ from tqdm import tqdm
 
 from B_model import GS_Model
 from B_model import NeRF_Model
+from B_model import BARF_Model
 from B_config import Load_config
 from B_dataset import Patch_dataset
 from B_optimizer import Align_Optimizer
@@ -64,6 +65,10 @@ class Alignment_Engine(object):
             self.model = NeRF_Model(self.system_info).to(self.device)
             # 包含两部分信息，一部分模型的，一部分位姿的
             self.optimizer = self.opt_tools.generate_optimizer_NeRF(self.model, self.lie_groups)
+        if self.system_info['cfg_type'] == "BARF":
+            self.model = BARF_Model(self.system_info).to(self.device)
+            # 包含两部分信息，一部分模型的，一部分位姿的
+            self.optimizer = self.opt_tools.generate_optimizer_BARF(self.model, self.lie_groups)
         # 例化模型, 并将相应的可学习参数放进优化器
         if self.system_info['cfg_type'] == "3D_GS":
             self.model = GS_Model(self.system_info, self.img_h, self.img_w).to(self.device)
@@ -175,6 +180,10 @@ class Alignment_Engine(object):
         
         return final_board, img_save_path
 
+    # 生成重建的评估结果
+    def generate_eval_results(self):
+        pass
+
 if __name__ == "__main__":
     # 配置log信息
     Log_config()
@@ -182,9 +191,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     # 指定配置文件
     parser.add_argument("--config", type=str, 
-                        default="A_config_files/3D_GS.yaml")
-    # parser.add_argument("--config", type=str, 
-    #                     default="A_config_files/NeRF.yaml")
+                        default="A_config_files/BARF.yaml")
     # 开启tensorboard
     parser.add_argument('--tensorboard', action='store_true',
                         help='use tensorboard tools to show training results')
@@ -193,20 +200,15 @@ if __name__ == "__main__":
     config_info = Load_config(args)
     # 生成系统参数
     sys_param = config_info.system_info
-    
     # 设置进程名字
     setproctitle.setproctitle("GaoYu_2D_{}".format(sys_param["exp_name"]))
-    
     # 固定随机数
     torch.manual_seed(sys_param["seed"])
     np.random.seed(sys_param["seed"])
     random.seed(sys_param["seed"])
-
     # 打印所有的配置参数
     logging.info("System Parameters:\n {}".format(sys_param))
-
     # 初始化引擎
     align_exp = Alignment_Engine(sys_param)
-
     # 启动函数
     align_exp.forward()

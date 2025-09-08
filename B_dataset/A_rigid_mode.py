@@ -10,7 +10,6 @@ from PIL import Image
 
 from B_utils import Patch_Func
 
-
 class Patch_Rigid(object):
     def __init__(self, system_info):
         # 读取系统参数

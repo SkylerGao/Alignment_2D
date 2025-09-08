@@ -38,8 +38,10 @@ class NeRF_Model(nn.Module):
             # 跳跃层
             if ((ii - 2) == self.mlp_skip) and (self.mlp_skip > 0):
                 feat = layer(torch.cat([feat_start, feat], dim=-1))
-            feat = layer(feat)
-            feat = F.leaky_relu(feat)
+            else:
+                feat = layer(feat)
+            if ((ii - 1) < self.mlp_depth):
+                feat = F.leaky_relu(feat)
         # [patch_numb, self.h, self.w, 3]
         pd_rgbs = torch.sigmoid(feat)
         # [patch_numb, 3, self.h, self.w]
@@ -58,5 +60,6 @@ class NeRF_Model(nn.Module):
             if ((i - 2) == self.mlp_skip) and (self.mlp_skip > 0):
                 linear = torch.nn.Linear(in_c + in_ch, out_c)
             self.mlp_components.append(linear)
+            
         # 保存输出
         self.mlp_components.append(torch.nn.Linear(self.mlp_width, out_ch))

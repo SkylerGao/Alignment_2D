@@ -2,8 +2,8 @@
 project:
     cfg_type: "NeRF"
     # 当前运行的实验名称，影响保存和显卡显示的进程
-    exp_name: "2D_Alignment_NeRF"
-    # 数据源路径
+    exp_name: "NeRF_2D_Alignment"
+    # 数据源路径(图片分辨率不能超过4K)
     source_path: "/home/gaoyu/Alignment_2D/A_images"
     # 使用图片的名称
     scene_name: "cat.jpg"
@@ -13,7 +13,7 @@ project:
     device: "cuda"
     # 是否将训练保存成视频文件
     # 开启该项会延长训练时间，但是会生成视频素材
-    video: True
+    video: False
     # 随机种子，可以控制初始化的状态
     random_seed: 1
 #################################### 实验信息 ####################################
@@ -21,7 +21,7 @@ experiment:
     # 噪声添加的模式，包括 "rigid", 暂未实现："Homography"
     noise_mode: "rigid"
     # 总训练轮数
-    total_step: 3000
+    total_step: 5000
     # 训练过程中保存预测图片的间隔轮数
     save_step: 500
     # patch数量(最大支持10个) 
@@ -57,14 +57,14 @@ experiment:
 model:
     # MLP一共多少层，包含输入和输出层
     # 该参数至少大于2，至少要输入和输出两层
-    mlp_depth: 4
+    mlp_depth: 5
     # MLP隐藏层宽度
     mlp_width: 32
     # 从第几层做skip连接, 设置为0表示不用跳跃连接
     # 否则该参数至少大于2，至少要三层MLP才能skip
-    mlp_skip: 2
+    mlp_skip: 3
     # 输入位置正余弦编码频率
-    in_freq: 8
+    in_freq: 10
 #################################### 自定义功能信息 ####################################
 custom: False
 

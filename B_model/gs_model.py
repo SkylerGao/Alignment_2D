@@ -55,8 +55,6 @@ class GS_Model(nn.Module):
                                         cur_h, cur_w,
                                         self.img_h, self.img_w,
                                         self.gs_ids)
-        
-        # out_rgbs = self.render(xy.reshape(cur_batch, -1, 2), out_gs_id)
         # 调整尺寸
         out_rgbs_reshape = out_rgbs.reshape(cur_batch, cur_h, cur_w, 3).permute(0, 3, 1, 2)
         # 约束范围
@@ -80,16 +78,12 @@ class GS_Model(nn.Module):
         self.register_parameter(name="gs_color", param=nn.Parameter(rgb_base, requires_grad=True))
         self.register_parameter(name="gs_covariance", param=nn.Parameter(covariance, requires_grad=True))
 
+    # 约束协方差矩阵
     def cholesky_cov(self, gs_covariance):
         # 通过 softplus 保证对角线 > 0
         a = F.softplus(gs_covariance[:, 0]) + 1e-6
         b = gs_covariance[:, 1]
         c = F.softplus(gs_covariance[:, 2]) + 1e-6
-
-        # 构造下三角矩阵 L
-        # L = [[a, 0],
-        #      [b, c]]
-        # 协方差 Σ = L L^T
         sigma_xx = a * a
         sigma_xy = a * b
         sigma_yy = b * b + c * c
@@ -146,18 +140,9 @@ class GS_Model(nn.Module):
         
         pass
     
+    # 相机位姿处理函数
     def act_gs_pos(self, img_h, img_w):
         img_radio = img_h/img_w
-        
-        # # 高比长大
-        # if (img_radio > 1.):
-        #     gs_pos_y = 2*torch.sigmoid(self.gs_position[:,:1]) - 1
-        #     gs_pos_x = (2*torch.sigmoid(self.gs_position[:,1:]) - 1) / img_radio
-        # # 长比高大
-        # else:
-        #     gs_pos_x = 2*torch.sigmoid(self.gs_position[:,:1]) - 1
-        #     gs_pos_y = (2*torch.sigmoid(self.gs_position[:,1:]) - 1) * img_radio
-
         # 高比长大
         if (img_radio > 1.):
             gs_pos_y = self.gs_position[:,:1]
@@ -183,7 +168,6 @@ class Custom_Workflow(torch.autograd.Function):
         pix_numb_single = pix_xy.shape[1]
         pix_numb = patch_numb*pix_numb_single
         gs_numb = gs_pos.shape[0]
-
         # 在GPU上初始化显存区域
         GS_cuda_tools.init_GPU_memory_fw(pix_numb_single, gs_numb, img_h, img_w, patch_numb)
         # 在GPU上切分工作区间和范围，让每个 grid 阵列处理一张图片
@@ -193,23 +177,7 @@ class Custom_Workflow(torch.autograd.Function):
         # 对像素点进行处理，计算每个像素对应渲染所用的高斯点是哪些，最多 self.max_gs 个
         # [B, H*W, 20]
         out_gs_id = GS_cuda_tools.gs_index_for_render(pix_numb_single, pix_numb, gs_numb, pix_xy, gs_pos, gs_conic, gs_ids)
-        # print(out_gs_id.shape, out_gs_id[1, 100], "ioioio")
-        # exit()
-
-        # choice_pix_id = out_gs_id
-        # mask_id = choice_pix_id < gs_pos.shape[0]
-        # ava_ids = choice_pix_id[mask_id]
-        # print(out_gs_id[100*20:(100*20 + 20)], "GGGGG")
-        # plot_2d_points([gs_pos, pix_xy.reshape(-1, 2)[100:101], gs_pos[[14888, 18710]]], out_radii[[14888, 18710]],
-        #                labels=None, title='2D Points', figsize=(6,6))
-        # plot_2d_points([gs_pos, pix_xy.reshape(-1, 2)[:1], gs_pos[:1]], out_radii,
-        #                 labels=None, title='2D Points', figsize=(6,6))       
-        
-        # 开始使用相应的高斯点进行渲染
-        # 以tensor输入
-        # print(pix_xy.reshape(-1, 2)[100], "LLLLL")
-        # print(out_gs_id[100*20:(100*20 + 20)], "GGGGG")
-
+        # 前向渲染
         final_rgbs, final_T = GS_cuda_tools.render_images_fw(pix_numb_single, 
                                                             pix_numb, 
                                                             gs_numb, 
@@ -219,7 +187,6 @@ class Custom_Workflow(torch.autograd.Function):
                                                             gs_rgb, 
                                                             gs_opa, 
                                                             bg_rgb)
-
         # 保存有梯度的张量
         ctx.save_for_backward(pix_xy, gs_pos, gs_opa, gs_rgb, gs_conic)
         # 保存常量数据
@@ -263,10 +230,8 @@ class Custom_Workflow(torch.autograd.Function):
 
         # 在GPU上初始化显存区域
         GS_cuda_tools.init_GPU_memory_bw(pix_numb_single, gs_numb, img_h, img_w, patch_numb)
-
         # 在GPU上切分工作区间和范围，让每个 grid 阵列处理一张图片
         GS_cuda_tools.clip_GPU_for_workers(p_h, p_w, patch_numb)
-        
         # 渲染阶段梯度反传
         outputs = GS_cuda_tools.render_images_bw(pix_numb_single, 
                                                 pix_numb, 
@@ -280,20 +245,10 @@ class Custom_Workflow(torch.autograd.Function):
                                                 grad_final_rgbs, 
                                                 mark_gs_id, 
                                                 final_T)
-        
         # 解包输出并整理尺寸
         dL_dgrgb, dL_dopa, dL_dgxy, dL_dconic_inv, dL_dpxy = outputs
         dL_dpxy = dL_dpxy.reshape(pix_xy.shape[0], -1, 2)
         
-        # choice_pix_id = mark_gs_id#[20*idx_pix : (20*idx_pix + 20)]
-        # mask_id = choice_pix_id < gs_pos.shape[0]
-        # ava_ids = choice_pix_id[mask_id]
-        
-        # print("dL_dgxy", dL_dgxy[0])
-        # print("dL_dopa", dL_dopa[0])
-        # print("dL_dgrgb", dL_dgrgb[0])
-        # print("dL_dconic_inv", dL_dconic_inv[0])
-
         return dL_dpxy, dL_dgxy, dL_dopa, dL_dgrgb, dL_dconic_inv, None, None, None, None, None, None
 
 def plot_2d_points(coords_list, radii, labels=None, title='2D Points', figsize=(6,6)):
