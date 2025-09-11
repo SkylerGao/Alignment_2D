@@ -2,7 +2,7 @@
 project:
     cfg_type: "BARF"
     # 当前运行的实验名称，影响保存和显卡显示的进程
-    exp_name: "BARF_2D_Alignment"
+    exp_name: "BARF_2D_Align"
     # 数据源路径(图片分辨率不能超过4K)
     source_path: "/home/gaoyu/Alignment_2D/A_images"
     # 使用图片的名称
@@ -13,9 +13,9 @@ project:
     device: "cuda"
     # 是否将训练保存成视频文件
     # 开启该项会延长训练时间，但是会生成视频素材
-    video: False
+    video: True
     # 随机种子，可以控制初始化的状态
-    random_seed: 1
+    random_seed: 2
 #################################### 实验信息 ####################################
 experiment:
     # 噪声添加的模式，包括 "rigid", 暂未实现："Homography"
@@ -30,8 +30,8 @@ experiment:
     patch_h: 250
     patch_w: 250
     # 旋转噪声范围(-180度到+180度)
-    theta_min: -90.
-    theta_max: +90.
+    theta_min: -50.
+    theta_max: +50.
     # 平移噪声范围(-1.0到+1.0百分比系数)
     trans_min: -0.1
     trans_max: +0.1

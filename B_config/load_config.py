@@ -41,6 +41,9 @@ class Load_config():
 
         elif cfg_info["project"]["cfg_type"] == '3DGS':
             self.system_info = self.load_3DGS(cfg_info)
+        
+        elif cfg_info["project"]["cfg_type"] == 'ENGS':
+            self.system_info = self.load_ENGS(cfg_info)
 
         else:
             print("Unsupport Data Type !!")
@@ -146,6 +149,7 @@ class Load_config():
         ######################## 配置信息 ########################
         self.system_info['noise_mode'] = cfg_info['experiment']['noise_mode']
         self.system_info['total_step'] = cfg_info['experiment']['total_step']
+        self.system_info['density_step'] = cfg_info['experiment']['density_step']
         self.system_info['save_step'] = cfg_info['experiment']['save_step']
         self.system_info['patch_numb'] = cfg_info['experiment']['patch_numb']
         self.system_info['patch_h'] = cfg_info['experiment']['patch_h']
@@ -162,11 +166,68 @@ class Load_config():
         self.system_info['lr_opa'] = cfg_info['experiment']['lr_opa']
         self.system_info['lr_conic'] = cfg_info['experiment']['lr_conic']
         self.system_info['lr_pos'] = cfg_info['experiment']['lr_pos']
-
+        
         ######################## 模型配置 ########################
         self.system_info['gs_numb'] = cfg_info['model']['gs_numb']
         self.system_info['bg_color'] = cfg_info['model']['bg_color']
+        self.system_info['update_step'] = cfg_info['model']['update_step']
+        self.system_info['grad_t'] = cfg_info['model']['grad_t']
+        self.system_info['radii_t'] = cfg_info['model']['radii_t']
+        self.system_info['opa_t'] = cfg_info['model']['opa_t']
 
         ######################## 自定义功能参数 ########################
+        self.system_info['use_ssim'] = cfg_info['custom']['use_ssim']
+        self.system_info['r_ssim'] = cfg_info['custom']['r_ssim']
+
+        return self.system_info
+
+    # 读取原始NeRF模式的参数
+    def load_ENGS(self, cfg_info):
+        logging.info("Current config: ENGS...")
+        ######################## 运行信息 ########################
+        self.system_info['cfg_type'] = cfg_info['project']['cfg_type']
+        self.system_info['exp_name'] = cfg_info['project']['exp_name']
+        self.system_info['source_path'] = cfg_info['project']['source_path']
+        self.system_info['scene_name'] = cfg_info['project']['scene_name']
+        self.system_info['out_path'] = cfg_info['project']['out_path']
+        self.system_info['device'] = cfg_info['project']['device']
+        self.system_info['video'] = cfg_info['project']['video']
+        self.system_info['seed'] = cfg_info['project']['random_seed']
+
+        ######################## 配置信息 ########################
+        self.system_info['noise_mode'] = cfg_info['experiment']['noise_mode']
+        self.system_info['total_step'] = cfg_info['experiment']['total_step']
+        self.system_info['density_step'] = cfg_info['experiment']['density_step']
+        self.system_info['save_step'] = cfg_info['experiment']['save_step']
+        self.system_info['patch_numb'] = cfg_info['experiment']['patch_numb']
+        self.system_info['patch_h'] = cfg_info['experiment']['patch_h']
+        self.system_info['patch_w'] = cfg_info['experiment']['patch_w']
+        self.system_info['theta_min'] = cfg_info['experiment']['theta_min']
+        self.system_info['theta_max'] = cfg_info['experiment']['theta_max']
+        self.system_info['trans_min'] = cfg_info['experiment']['trans_min']
+        self.system_info['trans_max'] = cfg_info['experiment']['trans_max']
+        self.system_info['fix_first'] = cfg_info['experiment']['fix_first']
+        self.system_info['box_colors'] = cfg_info['experiment']['box_colors']
+        self.system_info['lr_rot'] = cfg_info['experiment']['lr_rot']
+        self.system_info['lr_trans'] = cfg_info['experiment']['lr_trans']
+        self.system_info['lr_rgb'] = cfg_info['experiment']['lr_rgb']
+        self.system_info['lr_opa'] = cfg_info['experiment']['lr_opa']
+        self.system_info['lr_conic'] = cfg_info['experiment']['lr_conic']
+        self.system_info['lr_pos'] = cfg_info['experiment']['lr_pos']
+    
+        ######################## 模型配置 ########################
+        self.system_info['gs_numb'] = cfg_info['model']['gs_numb']
+        self.system_info['bg_color'] = cfg_info['model']['bg_color']
+        self.system_info['update_step'] = cfg_info['model']['update_step']
+        self.system_info['grad_t'] = cfg_info['model']['grad_t']
+        self.system_info['radii_t'] = cfg_info['model']['radii_t']
+        self.system_info['opa_t'] = cfg_info['model']['opa_t']
+
+        ######################## 自定义功能参数 ########################
+        self.system_info['use_ssim'] = cfg_info['custom']['use_ssim']
+        self.system_info['r_ssim'] = cfg_info['custom']['r_ssim']
+        self.system_info['svd_st'] = cfg_info['custom']['svd_st']
+        self.system_info['svd_ed'] = cfg_info['custom']['svd_ed']
+        self.system_info['svd_fh'] = cfg_info['custom']['svd_fh']
 
         return self.system_info

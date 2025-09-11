@@ -25,10 +25,18 @@ class GS_Model(nn.Module):
         # 读取高斯球的配置信息
         self.gs_numb = self.system_info['gs_numb']
         self.bg_rgb = torch.tensor(self.system_info['bg_color'], device=self.device)
+        # 间隔多少轮合并/分裂高斯球信息
+        self.update_step = self.system_info['update_step']
+        self.grad_t = self.system_info['grad_t']
+        self.radii_t = self.system_info['radii_t']
+        self.opa_t = self.system_info['opa_t']
+        self.den_step = self.system_info['density_step']
+        # 梯度累加函数容器，用来后续裁剪或者合并高斯点
+        # 会在每次剪裁复制完毕后重新初始化
+        self.gs_grad_acc = torch.zeros([self.gs_numb], device=self.device)
+        self.gs_statics = torch.zeros([self.gs_numb], device=self.device)
         # 注册可学习参数
         self.register_params()
-        # 给定每个高斯点的ID索引
-        self.gs_ids = torch.arange(0, self.gs_numb, dtype=torch.int32, device=self.device)
 
     # 前向计算，输入是[-1, 1]的归一化图像坐标
     # 输入坐标格式：[B, H, W, 2]
@@ -36,25 +44,30 @@ class GS_Model(nn.Module):
     def forward(self, xy, step_r=None):
         cur_batch = xy.shape[0]
         cur_h, cur_w = xy.shape[1], xy.shape[2]
+        # 给定每个高斯点的ID索引
+        self.gs_ids = torch.arange(0, self.gs_numb, dtype=torch.int32, device=self.device)
         # 映射计算逻辑 [0, 1]
         self.gs_opa = torch.sigmoid(self.gs_opacity)
         # self.gs_rgb = torch.sigmoid(self.gs_color)
         self.gs_rgb = self.gs_color
         # [-1, 1]
         self.gs_pos = self.act_gs_pos(self.img_h, self.img_w)
+        # 渲染的时候这个属性是False
+        if self.gs_pos.requires_grad: self.gs_pos.retain_grad()
         # 对称 + 半正定约束
         self.gs_conic = self.cholesky_cov(self.gs_covariance)
         # 前向计算过程
         # out_rgbs: [B*H*W, 3]
-        out_rgbs = Custom_Workflow.apply(xy.reshape(cur_batch, -1, 2),
-                                        self.gs_pos,
-                                        self.gs_opa,
-                                        self.gs_rgb,
-                                        self.gs_conic,
-                                        self.bg_rgb,
-                                        cur_h, cur_w,
-                                        self.img_h, self.img_w,
-                                        self.gs_ids)
+        # out_gs_id: [B, H*W, GS_BUFFER]
+        out_rgbs, self.out_gs_id, self.out_radii = Custom_Workflow.apply(xy.reshape(cur_batch, -1, 2),
+                                                                        self.gs_pos,
+                                                                        self.gs_opa,
+                                                                        self.gs_rgb,
+                                                                        self.gs_conic,
+                                                                        self.bg_rgb,
+                                                                        cur_h, cur_w,
+                                                                        self.img_h, self.img_w,
+                                                                        self.gs_ids)
         # 调整尺寸
         out_rgbs_reshape = out_rgbs.reshape(cur_batch, cur_h, cur_w, 3).permute(0, 3, 1, 2)
         # 约束范围
@@ -78,6 +91,22 @@ class GS_Model(nn.Module):
         self.register_parameter(name="gs_color", param=nn.Parameter(rgb_base, requires_grad=True))
         self.register_parameter(name="gs_covariance", param=nn.Parameter(covariance, requires_grad=True))
 
+    # 相机位姿处理函数
+    def act_gs_pos(self, img_h, img_w):
+        img_radio = img_h/img_w
+        # 高比长大
+        if (img_radio > 1.):
+            gs_pos_y = self.gs_position[:,:1]
+            gs_pos_x = self.gs_position[:,1:] / img_radio
+        # 长比高大
+        else:
+            gs_pos_x = self.gs_position[:,:1]
+            gs_pos_y = self.gs_position[:,1:] * img_radio
+
+        gs_pos_xy = torch.cat([gs_pos_x, gs_pos_y], dim=-1).clamp(-1., 1.)
+
+        return gs_pos_xy
+    
     # 约束协方差矩阵
     def cholesky_cov(self, gs_covariance):
         # 通过 softplus 保证对角线 > 0
@@ -136,25 +165,175 @@ class GS_Model(nn.Module):
         return final_rgbs
     
     # 合并或者拆分
-    def densify_and_prune(self, cur_step):
-        
-        pass
-    
-    # 相机位姿处理函数
-    def act_gs_pos(self, img_h, img_w):
-        img_radio = img_h/img_w
-        # 高比长大
-        if (img_radio > 1.):
-            gs_pos_y = self.gs_position[:,:1]
-            gs_pos_x = self.gs_position[:,1:] / img_radio
-        # 长比高大
+    def densify_and_prune(self, optimizer, cur_step):
+        # 每次backward完毕统计对应高斯点的梯度信息，为剪裁分裂做准备
+        # 更新 self.gs_grad_acc 和 self.gs_statics
+        self.add_gs_pos_stats(self.out_gs_id, self.gs_numb)
+        # 按照指定间隔更新
+        if (cur_step > 0) and (cur_step < self.den_step) and (cur_step % self.update_step == 0):
+            logging.info('Updating Gaussian Model...')
+            ave_grads = self.gs_grad_acc / self.gs_statics
+            # 消除nan
+            ave_grads[ave_grads.isnan()] = 0.0
+            # 裁剪高斯点
+            gs_opa_act = torch.sigmoid(self.gs_opacity)
+            optimizer, valid_mask = self.density_and_prune(optimizer, gs_opa_act, self.out_radii, self.opa_t, self.radii_t)
+            # 克隆，并且更新优化器和可学习的相关参数
+            optimizer = self.densify_and_clone(optimizer, ave_grads[valid_mask], self.out_radii[valid_mask], self.grad_t, self.radii_t)
+
+            # 分别，并且更新优化器和可学习的相关参数
+            # optimizer, opt_tensors = self.densify_and_split(optimizer, ave_grads, self.out_radii, self.grad_t, self.radii_t)
+
+            return optimizer
         else:
-            gs_pos_x = self.gs_position[:,:1]
-            gs_pos_y = self.gs_position[:,1:] * img_radio
+            return optimizer
 
-        gs_pos_xy = torch.cat([gs_pos_x, gs_pos_y], dim=-1).clamp(-1., 1.)
+    # 统计有效高斯点的梯度信息, 输入是每个像素点对应的高斯ID列表
+    # out_gs_id: [5, 62500, 10]
+    # gs_numb: [30000]
+    def add_gs_pos_stats(self, out_gs_id, gs_numb):
+        # 获得哪些高斯点在当前渲染过程中有作用
+        ava_mask = (out_gs_id < gs_numb).reshape(-1)
+        ava_id = out_gs_id.reshape(-1)[ava_mask].to(torch.long)
+        ava_id_unique = torch.unique(ava_id)
+        # 进行梯度的累加
+        self.gs_grad_acc[ava_id_unique] += torch.norm(self.gs_pos.grad[ava_id_unique], dim=-1)
+        # 统计每个点更新的次数
+        self.gs_statics[ava_id_unique] += 1
 
-        return gs_pos_xy
+    # 克隆复制
+    def densify_and_clone(self, optimizer, ave_grads, gs_radii, grad_threshold, radii_threshold):
+        # 尺寸转换
+        gs_radii = gs_radii.reshape(-1)
+        ave_grads = ave_grads.reshape(-1)
+        # 找出大于阈值的梯度位置 [gs_numb]
+        selected_pts_mask_g = ave_grads >= grad_threshold
+        # 同时这个点还需要满足不要太大，约束尺寸
+        selected_pts_mask_r = gs_radii <= radii_threshold
+        # 合并mask
+        selected_pts_mask = torch.logical_and(selected_pts_mask_g, selected_pts_mask_r)
+        # 选出满足条件点的相关信息
+        new_gs_pos = self.gs_position[selected_pts_mask]
+        new_gs_rgb = self.gs_color[selected_pts_mask]
+        new_gs_opa = self.gs_opacity[selected_pts_mask]
+        new_gs_conic = self.gs_covariance[selected_pts_mask]
+        # 更新优化器
+        optimizer, opt_tensors = self.update_optimizer(optimizer, new_gs_pos, new_gs_rgb, new_gs_opa, new_gs_conic)
+        # 更新可学习变量
+        self.gs_position = opt_tensors["gs_pos"]
+        self.gs_opacity = opt_tensors["gs_opa"]
+        self.gs_color = opt_tensors["gs_rgb"]
+        self.gs_covariance = opt_tensors["gs_covariance"]
+        # 清空初始化统计容器，重新统计
+        self.gs_numb = self.gs_position.shape[0]
+        self.gs_grad_acc = torch.zeros([self.gs_numb], device=self.device)
+        self.gs_statics = torch.zeros([self.gs_numb], device=self.device)
+
+        print(self.gs_numb, "kkkkkkk")
+
+        return optimizer
+
+    # 分裂复制
+    def densify_and_split(self, optimizer, ave_grads, gs_radii, grad_threshold, radii_threshold):
+        padded_grad = torch.zeros((self.gs_numb), device="cuda") 
+        # 找出大于阈值的梯度位置 [gs_numb]
+        selected_pts_mask_g = ave_grads >= grad_threshold
+        # 同时这个点还需要满足不要太大，约束尺寸
+        selected_pts_mask_r = gs_radii <= radii_threshold
+
+    # 剪裁空间点，删除多余的高斯
+    def density_and_prune(self, optimizer, gs_opa, gs_radii, opacity_threshold, radii_threshold):
+        # 尺寸转换
+        gs_radii = gs_radii.reshape(-1)
+        gs_opa = gs_opa.reshape(-1)
+        # 如果椭球的半径大于半径阈值，就对其进行裁剪
+        big_mask = gs_radii > radii_threshold
+        # big_mask = torch.zeros_like(gs_radii)
+        # 如果椭球的透明度小于指定阈值，就对其裁剪
+        opa_mask = gs_opa < opacity_threshold
+        # 最终 mask
+        prune_mask = torch.logical_or(big_mask, opa_mask)
+        valid_mask = ~prune_mask
+        # 更新优化器
+        optimizer, opt_tensors = self.prune_optimizer(optimizer, valid_mask)
+        # 更新参数
+        self.gs_position = opt_tensors["gs_pos"]
+        self.gs_opacity = opt_tensors["gs_opa"]
+        self.gs_color = opt_tensors["gs_rgb"]
+        self.gs_covariance = opt_tensors["gs_covariance"]
+        # 清空初始化统计容器，重新统计
+        self.gs_numb = self.gs_position.shape[0]
+        self.gs_grad_acc = self.gs_grad_acc[valid_mask]
+        self.gs_statics = self.gs_statics[valid_mask]
+
+        return optimizer, valid_mask
+    
+    # 更新优化器，在里面添加新的变量
+    def update_optimizer(self, optimizer, new_gs_pos, new_gs_rgb, new_gs_opa, new_gs_conic):
+        # 合并新数据成字典，key键值必须相同
+        new_param_dict = {"gs_pos": new_gs_pos,
+                          "gs_rgb": new_gs_rgb,
+                          "gs_opa": new_gs_opa,
+                          "gs_covariance":new_gs_conic}
+        # 新变量的容器
+        opt_tensors = {}
+        # 将这些点加入到优化器中
+        for group in optimizer.param_groups:
+            # 正常情况下，一个group应该只有1个数据，比如gs_pos或者gs_opa等
+            assert len(group["params"]) == 1
+            # 取出相应名字的数据和参数状态，相机位姿不动
+            if group["name"].startswith("se2"): 
+                continue
+            # 添加新参数
+            ext_param = new_param_dict[group["name"]]
+            # 取优化器中当前参数的状态，如果参数存在，就返回对应的状态，如果参数不存在，就返回None
+            stored_state = optimizer.state.get(group['params'][0], None)
+            # 如果获取的参数存在            
+            if stored_state is not None:
+                # 就在原始的状态后面拼接0数据，不影响旧参数
+                stored_state["exp_avg"] = torch.cat((stored_state["exp_avg"], torch.zeros_like(ext_param)), dim=0)
+                stored_state["exp_avg_sq"] = torch.cat((stored_state["exp_avg_sq"], torch.zeros_like(ext_param)), dim=0)
+                # 删除掉旧参数对应的
+                del optimizer.state[group['params'][0]]
+                # 填入新的参数
+                group["params"][0] = nn.Parameter(torch.cat((group["params"][0], ext_param), dim=0).requires_grad_(True))
+                optimizer.state[group['params'][0]] = stored_state
+                opt_tensors[group["name"]] = group["params"][0]
+            else:
+                group["params"][0] = nn.Parameter(torch.cat((group["params"][0], ext_param), dim=0).requires_grad_(True))
+                opt_tensors[group["name"]] = group["params"][0]
+
+        return optimizer, opt_tensors
+
+    # 裁剪优化器，删除里面的部分变量
+    def prune_optimizer(self, optimizer, valid_mask):
+        # 剪裁后面凉的容器
+        opt_tensors = {}
+        # 对优化器里的点进行逐个裁剪
+        for group in optimizer.param_groups:
+            # 正常情况下，一个group应该只有1个数据，比如gs_pos或者gs_opa等
+            assert len(group["params"]) == 1
+            # 取出相应名字的数据和参数状态，相机位姿不动
+            if group["name"].startswith("se2"): 
+                continue
+            # 取优化器中当前参数的状态，如果参数存在，就返回对应的状态，如果参数不存在，就返回None
+            stored_state = optimizer.state.get(group['params'][0], None)
+            # 如果获取的参数存在            
+            if stored_state is not None:
+                # 就在原始的状态后面拼接0数据，不影响旧参数
+                stored_state["exp_avg"] = stored_state["exp_avg"][valid_mask]
+                stored_state["exp_avg_sq"] = stored_state["exp_avg_sq"][valid_mask]
+                # 删除掉旧参数对应的
+                del optimizer.state[group['params'][0]]
+                # 填入新的参数
+                group["params"][0] = nn.Parameter(group["params"][0][valid_mask].requires_grad_(True))
+                optimizer.state[group['params'][0]] = stored_state
+                opt_tensors[group["name"]] = group["params"][0]
+            else:
+                group["params"][0] = nn.Parameter(group["params"][0].requires_grad_(True))
+                opt_tensors[group["name"]] = group["params"][0]
+
+        return optimizer, opt_tensors
 
 # 自定义前向和反向计算，用CUDA实现计算
 class Custom_Workflow(torch.autograd.Function):
@@ -206,12 +385,12 @@ class Custom_Workflow(torch.autograd.Function):
         
         # 注意，根据 Pytorch 的 torch.autograd.Function 规范
         # 输出数据只能是元祖或者张量信息
-        return final_rgbs
+        return final_rgbs, out_gs_id, out_radii
     
     @staticmethod
     # 注意，forward中有哪些输出，backward就必须有哪些输入
     # 注意，forward中有哪些输入，backward就必须有哪些输出，没有输出也必须对应None
-    def backward(ctx, grad_final_rgbs):
+    def backward(ctx, grad_final_rgbs, grad_out_gs_id=None, grad_out_radii=None):
         # 承接反传需要的中间变量
         pix_xy, gs_pos, gs_opa, gs_rgb, gs_conic = ctx.saved_tensors
         # 保存常量数据

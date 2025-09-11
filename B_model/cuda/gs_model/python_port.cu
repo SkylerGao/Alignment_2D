@@ -8,6 +8,8 @@
 #include "init_memory.h"
 #include "gs_operation.h"
 #include "render.h"
+#include "ssim.h"
+
 #include "python_port.h"
 
 // 声明内存存储与转换变量；
@@ -157,7 +159,7 @@ torch::Tensor gs_index_for_render_CUDA(
         
 // 前向渲染函数
 std::tuple<torch::Tensor, torch::Tensor> 
-render_images_FW_CUDA(
+render_images_fw_CUDA(
         int pix_numb_single,
         int pix_numb,
         int gs_numb,
@@ -200,7 +202,7 @@ render_images_FW_CUDA(
 
 // 渲染反向传播计算过程
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor> 
-render_images_BW_CUDA(
+render_images_bw_CUDA(
         int pix_numb_single,
         int pix_numb,
         int gs_numb,
@@ -247,4 +249,74 @@ render_images_BW_CUDA(
     cudaDeviceSynchronize();
   
     return {gs_state.bd_dL_dgrgb, gs_state.bd_dL_dopa, gs_state.bd_dL_dgxy, gs_state.bd_dL_dconic_inv, gs_state.bd_dL_dpxy};
+}
+
+// SSIM 前向计算过程
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor>
+fused_ssim_fw_CUDA(
+    float C1,
+    float C2,
+    torch::Tensor &img1,
+    torch::Tensor &img2,
+    bool train
+)
+{
+    int B  = img1.size(0);
+    int CH = img1.size(1);
+    int H  = img1.size(2);
+    int W  = img1.size(3);
+
+    // Output SSIM map
+    auto ssim_map = torch::zeros_like(img1, img1.options()).contiguous();
+
+    // Optionally allocate derivative Tensors
+    auto dm_dmu1       = train ? torch::zeros_like(img1) : torch::empty({0}, img1.options());
+    auto dm_dsigma1_sq = train ? torch::zeros_like(img1) : torch::empty({0}, img1.options());
+    auto dm_dsigma12   = train ? torch::zeros_like(img1) : torch::empty({0}, img1.options());
+
+    fusedssimCUDA<<<grids, blocks>>>(
+        H, W, CH, C1, C2,
+        img1.contiguous().data_ptr<float>(),
+        img2.contiguous().data_ptr<float>(),
+        ssim_map.data_ptr<float>(),
+        train ? dm_dmu1.data_ptr<float>()       : nullptr,
+        train ? dm_dsigma1_sq.data_ptr<float>() : nullptr,
+        train ? dm_dsigma12.data_ptr<float>()   : nullptr
+    );
+
+    return std::make_tuple(ssim_map, dm_dmu1, dm_dsigma1_sq, dm_dsigma12);
+}
+
+// SSIM 反向计算过程
+torch::Tensor
+fused_ssim_bw_CUDA(
+    float C1,
+    float C2,
+    torch::Tensor &img1,
+    torch::Tensor &img2,
+    torch::Tensor &dL_dmap,
+    torch::Tensor &dm_dmu1,
+    torch::Tensor &dm_dsigma1_sq,
+    torch::Tensor &dm_dsigma12
+)
+{
+    int B  = img1.size(0);
+    int CH = img1.size(1);
+    int H  = img1.size(2);
+    int W  = img1.size(3);
+
+    auto dL_dimg1 = torch::zeros_like(img1);
+
+    fusedssim_backwardCUDA<<<grids, blocks>>>(
+        H, W, CH, C1, C2,
+        img1.contiguous().data_ptr<float>(),
+        img2.contiguous().data_ptr<float>(),
+        dL_dmap.contiguous().data_ptr<float>(),
+        dL_dimg1.data_ptr<float>(),
+        dm_dmu1.contiguous().data_ptr<float>(),
+        dm_dsigma1_sq.contiguous().data_ptr<float>(),
+        dm_dsigma12.contiguous().data_ptr<float>()
+    );
+
+    return dL_dimg1;
 }

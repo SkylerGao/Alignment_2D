@@ -37,7 +37,26 @@ class Align_Optimizer(object):
     
     # 为不同参数分配优化参数
     def generate_optimizer_GS(self, model, lie_groups):
-        logging.info("Optimizer Type: 3D-GS ... ")
+        logging.info("Optimizer Type: 3DGS ... ")
+        # 获取参数
+        self.lr_pos = self.system_info['lr_pos']
+        self.lr_rgb = self.system_info['lr_rgb']
+        self.lr_opa = self.system_info['lr_opa']
+        self.lr_conic = self.system_info['lr_conic']
+        # 模型参数
+        param_groups =  [{'params': model.gs_position, 'lr': self.lr_pos, "name": "gs_pos"},
+                         {'params': model.gs_color, 'lr': self.lr_rgb, "name": "gs_rgb"},
+                         {'params': model.gs_opacity, 'lr': self.lr_opa, "name": "gs_opa"},
+                         {'params': model.gs_covariance, 'lr': self.lr_conic, "name": "gs_covariance"}]
+
+        param_groups += lie_groups
+        optimizer = torch.optim.Adam(param_groups, eps=1e-15)
+
+        return optimizer
+
+    # 为不同参数分配优化参数
+    def generate_optimizer_ENGS(self, model, lie_groups):
+        logging.info("Optimizer Type: ENGS ... ")
         # 获取参数
         self.lr_pos = self.system_info['lr_pos']
         self.lr_rgb = self.system_info['lr_rgb']

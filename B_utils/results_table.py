@@ -3,7 +3,7 @@ import lpips
 import warnings
 
 from prettytable import PrettyTable
-from .pohsun_ssim import pytorch_ssim
+from B_loss import Fused_SSIM
 
 class Evaluate_Table(object):
     def __init__(self, system_info):
@@ -37,25 +37,17 @@ class Evaluate_Table(object):
         psnr_score = []
         # 循环计算每次保存的结果
         for ii in range(rounds):
-            psnr_temp = 0.
-            ssim_temp = 0.
             lpips_temp = 0.
             # [B, 3, H, W]
             cur_batch_pd = img_pd[ii]
-            # 计算参数
+            cur_psnr_score  = self.psnr_score(cur_batch_pd, img_gt)
+            cur_ssim_score = Fused_SSIM.apply(0.01 ** 2, 0.03 ** 2, cur_batch_pd.contiguous()[:1], img_gt.contiguous()[:1]).mean()
+
             for jj in range(self.patch_numb):
-                batch_psnr_score = self.psnr_score(cur_batch_pd[jj], img_gt[jj])
-                batch_ssim_score = self.ssim_score(cur_batch_pd[jj], img_gt[jj])
                 batch_lpips_score = self.lpips_score(cur_batch_pd[jj], img_gt[jj])
-                # 累加分数
-                psnr_temp += batch_psnr_score
-                ssim_temp += batch_ssim_score
                 lpips_temp += batch_lpips_score
             # 平均值
-            cur_psnr_score = psnr_temp/self.patch_numb
-            cur_ssim_score = ssim_temp/self.patch_numb
             cur_lpips_score = lpips_temp/self.patch_numb
-            cur_step = ii*self.save_step
             # 数据格式转换
             cur_psnr_score = float(cur_psnr_score)
             cur_ssim_score = float(cur_ssim_score)
@@ -64,11 +56,11 @@ class Evaluate_Table(object):
             psnr_score  += [cur_psnr_score]
             ssim_score  += [cur_ssim_score]
             lpips_score += [cur_lpips_score]
-        
+
         ave_psnr = torch.tensor(psnr_score).mean()
         ave_ssim = torch.tensor(ssim_score).mean()
         ave_lpips = torch.tensor(lpips_score).mean()
-        
+ 
         psnr_score += [float(ave_psnr)]
         ssim_score += [float(ave_ssim)]
         lpips_score += [float(ave_lpips)]
@@ -82,13 +74,6 @@ class Evaluate_Table(object):
         rot_loss = self.compute_ROT(rot_pd, rot_gt)
         
         return ate_loss, rot_loss
-
-    @torch.no_grad()
-    def ssim_score(self, image_pred, image_gt):
-        image_pred = image_pred.unsqueeze(0)
-        image_gt = image_gt.unsqueeze(0)
-        ssim = pytorch_ssim.ssim(image_pred, image_gt).item()
-        return ssim
     
     @torch.no_grad()
     def lpips_score(self, image_pred, image_gt):

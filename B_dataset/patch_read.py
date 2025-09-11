@@ -50,7 +50,7 @@ class Patch_dataset(object):
 
     # 保存中间训练的结果图片
     @torch.no_grad()
-    def generate_results_for_save(self, cur_step, cur_corners, pd_imgs, pd_patches):
+    def generate_results_for_save(self, cur_step, cur_corners, pd_imgs, pd_patches, gt_batches):
         # 真值框 [3, H, W]
         boxes_gt = self.visualize_patches(self.gt_corners)
         # 优化框 [3, H, W]
@@ -61,7 +61,7 @@ class Patch_dataset(object):
         # 处理patches的预测信息
         for i in range(self.patch_numb):
             # 添加颜色
-            gt_patch = self.add_border_to_patch(self.gt_patches[i],
+            gt_patch = self.add_border_to_patch(gt_batches[i],
                                                 border_color=self.box_colors[i])
             pd_patch = self.add_border_to_patch(pd_patches[i],
                                                 border_color=self.box_colors[i])                

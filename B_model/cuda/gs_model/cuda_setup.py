@@ -18,6 +18,7 @@ GS_cuda_tools = load(
              os.path.join(BASE_DIR, "init_memory.cu"),
              os.path.join(BASE_DIR, "gs_operation.cu"),
              os.path.join(BASE_DIR, "render.cu"),
+             os.path.join(BASE_DIR, "ssim.cu"),
              os.path.join(BASE_DIR, "python_port.cu")],  # 替换为你的实际源文件名
     
     extra_cflags=["-std=c++17",

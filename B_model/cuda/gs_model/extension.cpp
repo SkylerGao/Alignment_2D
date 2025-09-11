@@ -13,6 +13,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.def("init_GPU_memory_bw", &init_GPU_memory_bw_CUDA);
     m.def("process_gs_for_render", &process_gs_for_render_CUDA);
     m.def("gs_index_for_render", &gs_index_for_render_CUDA);
-    m.def("render_images_fw", &render_images_FW_CUDA);
-    m.def("render_images_bw", &render_images_BW_CUDA);
+    m.def("render_images_fw", &render_images_fw_CUDA);
+    m.def("render_images_bw", &render_images_bw_CUDA);
+    m.def("fused_ssim_fw", &fused_ssim_fw_CUDA);
+    m.def("fused_ssim_bw", &fused_ssim_bw_CUDA);
 }

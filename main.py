@@ -14,6 +14,7 @@ from tqdm import tqdm
 from B_model import GS_Model
 from B_model import NeRF_Model
 from B_model import BARF_Model
+from B_model import ENGS_Model
 from B_config import Load_config
 from B_dataset import Patch_dataset
 from B_optimizer import Align_Optimizer
@@ -32,8 +33,6 @@ class Alignment_Engine(object):
         self.patch_data = Patch_dataset(self.system_info)
         # 生成优化器
         self.opt_tools = Align_Optimizer(self.system_info)
-        # 生成损失函数
-        self.loss_func = Loss_Function(self.system_info, self.tblogger)
         # 评估结果计算
         self.eval_tool = Evaluate_Table(self.system_info)
         # 读取参数
@@ -80,7 +79,14 @@ class Alignment_Engine(object):
             self.model = GS_Model(self.system_info, self.img_h, self.img_w).to(self.device)
             # 包含两部分信息，一部分模型的，一部分位姿的
             self.optimizer = self.opt_tools.generate_optimizer_GS(self.model, self.lie_groups)
-
+        # 例化模型, 并将相应的可学习参数放进优化器
+        if self.system_info['cfg_type'] == "ENGS":
+            self.model = ENGS_Model(self.system_info, self.img_h, self.img_w).to(self.device)
+            # 包含两部分信息，一部分模型的，一部分位姿的
+            self.optimizer = self.opt_tools.generate_optimizer_ENGS(self.model, self.lie_groups)
+        # 生成损失函数
+        self.loss_func = Loss_Function(self.system_info, self.gt_patches, self.tblogger)
+    
     # 训练过程
     def forward(self):
         logging.info('Start Training...')
@@ -96,24 +102,21 @@ class Alignment_Engine(object):
             # 训练patches和变换
             # 输出尺寸 [B, 3, PH, PW]
             pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r)
-            # 损失数值
-            loss_value = self.loss_func(pd_patches, self.gt_patches)
+            # 损失数值, 具体的计算过程在函数内部
+            loss_value, gt_patches_processed = self.loss_func(pd_patches, step_r)
             # 反向传播
             loss_value.backward()
-            # 如果跑的模型是3D-GS的话，需要克隆和合并高斯点
-            # if self.system_info['cfg_type'] == "3DGS":
-            #     self.model.densify_and_prune(step)
             # 更新梯度信息
             self.optimizer.step()
             # 保存训练的中间结果
-            self.save_for_scores_and_visualize(step, step_r, self.step_patches, self.step_se3)
+            self.save_for_scores_and_visualize(step, step_r, self.step_patches, pd_patches, gt_patches_processed, self.step_se3)
             # # 更新进度条
             progress_bar.set_postfix_str('AveLoss:{:^7.9f}'.format(loss_value))
             progress_bar.update()
         # 关闭进度条    
         progress_bar.close()
         # 输出性能参数结果
-        self.generate_eval_results(self.step_patches, self.gt_patches, self.step_se3, self.gt_noise)
+        self.generate_eval_results(self.step_patches, gt_patches_processed, self.step_se3, self.gt_noise)
 
     # 获取当前经过空间变换后的结果
     # input_xy_norm: [B, X, 2]
@@ -150,19 +153,19 @@ class Alignment_Engine(object):
 
     # 保存并且可视化
     @torch.no_grad()
-    def save_for_scores_and_visualize(self, step, step_r, step_patches, step_se3):
+    def save_for_scores_and_visualize(self, step, step_r, step_patches, pds, gts, step_se3):
         # 如果没有保存路径，就创建路径
         os.makedirs(self.patch_data.save_path, exist_ok=True)
         # 如果需要保存视频，那每一帧都存
         if self.save_video:
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r)
+            dashboard, img_save_path = self.generate_dashboard_image(pds, gts, step, step_r)
             # 转成numpy并且保存
             np_images = (dashboard.permute(1, 2, 0).cpu().detach().numpy()) * 255
             self.video_frames += [np_images.clip(0, 255).astype("uint8")]            
         
         # 按指定间隔保存图像
         if (step % self.save_step == 0):
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
+            dashboard, img_save_path = self.generate_dashboard_image(pds, gts, step, step_r, step_patches)
             # 保存位姿信息
             step_se3 += [torch.cat([self.se2_tt, self.se2_rr], dim=-1)]
             # 保存图像
@@ -170,7 +173,7 @@ class Alignment_Engine(object):
         
         # 训练的最后一轮也需要保存, 如果还需要保存视频，就写入MP4
         if (step == (self.total_step - 1)):
-            dashboard, img_save_path = self.generate_dashboard_image(step, step_r, step_patches)
+            dashboard, img_save_path = self.generate_dashboard_image(pds, gts, step, step_r, step_patches)
             # 保存位姿信息
             step_se3 += [torch.cat([self.se2_tt, self.se2_rr], dim=-1)]
             # 保存图像
@@ -185,21 +188,23 @@ class Alignment_Engine(object):
 
     # 综合所有数据合并成结果图像, 方便保存查看，或者合并视频
     @torch.no_grad()
-    def generate_dashboard_image(self, step, step_r, step_patches=None):
+    def generate_dashboard_image(self, pd_patches, gt_batches, step, step_r, step_patches=None):
         # 全图渲染
         pd_entire_imgs = self.model(self.init_full_grids.reshape(1, self.img_h, self.img_w, -1), step_r).detach().cpu().squeeze(0)
-        # patches渲染
-        trans_grids = self.get_current_transform(self.init_grids, use_gt=self.use_gt_pose)
-        pd_patches = self.model(trans_grids.reshape(self.patch_numb, self.p_h, self.p_w, -1), step_r).detach()
         # 缓存结果
         if step_patches is not None:
             step_patches += [pd_patches]
         pd_patches_cpu = pd_patches.cpu()
+        gt_batches_cpu = gt_batches.cpu()
         # 保存信息生成
         # final_board: 合并之后的面板图像
         # img_save_path: 图像的保存路径
-        trans_corners = self.get_current_transform(self.init_corners,use_gt=self.use_gt_pose).detach().cpu()
-        final_board, img_save_path = self.patch_data.generate_results_for_save(step, trans_corners, pd_entire_imgs, pd_patches_cpu)
+        trans_corners = self.get_current_transform(self.init_corners, use_gt=self.use_gt_pose).detach().cpu()
+        final_board, img_save_path = self.patch_data.generate_results_for_save(step, 
+                                                                               trans_corners, 
+                                                                               pd_entire_imgs, 
+                                                                               pd_patches_cpu, 
+                                                                               gt_batches_cpu)
 
         return final_board, img_save_path
 
@@ -226,7 +231,11 @@ class Alignment_Engine(object):
         assert len(psnr_score) == len(ssim_score) == len(lpips_score) == len(ate_score) == len(rot_score)
         # 添加数据进表格
         for ii in range(len(psnr_score)):
-            cur_step = self.save_step * ii
+            if (ii == (len(psnr_score) - 1)):
+                cur_step = "AVE"
+            else:
+                cur_step = self.save_step * ii
+
             self.eval_tool.show_table.add_row([cur_step, 
                                                f"{psnr_score[ii]:.6f}", 
                                                f"{ssim_score[ii]:.6f}", 
@@ -238,15 +247,14 @@ class Alignment_Engine(object):
 
         logging.info("Training Finish ... ")
 
-
 if __name__ == "__main__":
     # 配置log信息
     Log_config()
     # 读取参数
     parser = argparse.ArgumentParser()
     # 指定配置文件
-    # 三种类型："3DGS", "NeRF", "BARF"
-    cur_type = "BARF"
+    # 三种类型："3DGS", "NeRF", "BARF", "ENGS"
+    cur_type = "NeRF"
     parser.add_argument("--config", type=str, 
                         default="A_config_files/{}.yaml".format(cur_type))
     # 开启tensorboard
@@ -258,7 +266,7 @@ if __name__ == "__main__":
     # 生成系统参数
     sys_param = config_info.system_info
     # 设置进程名字
-    setproctitle.setproctitle("GaoYu_2D_{}".format(sys_param["exp_name"]))
+    setproctitle.setproctitle("GaoYu_{}".format(sys_param["exp_name"]))
     # 固定随机数
     torch.manual_seed(sys_param["seed"])
     np.random.seed(sys_param["seed"])

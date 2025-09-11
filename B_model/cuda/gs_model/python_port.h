@@ -48,7 +48,7 @@ torch::Tensor gs_index_for_render_CUDA(
 
 // 前向渲染计算过程
 std::tuple<torch::Tensor, torch::Tensor> 
-render_images_FW_CUDA(
+render_images_fw_CUDA(
         int pix_numb_single,
         int pix_numb,
         int gs_numb,
@@ -62,7 +62,7 @@ render_images_FW_CUDA(
 
 // 渲染反向传播计算过程
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor> 
-render_images_BW_CUDA(
+render_images_bw_CUDA(
         int pix_numb_single,
         int pix_numb,
         int gs_numb,
@@ -75,4 +75,27 @@ render_images_BW_CUDA(
         torch::Tensor& dL_dI,
         torch::Tensor& mark_gs_id,
         torch::Tensor& in_final_T
+);
+
+// SSIM 前向计算过程
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor>
+fused_ssim_fw_CUDA(
+    float C1,
+    float C2,
+    torch::Tensor &img1,
+    torch::Tensor &img2,
+    bool train
+);
+
+// SSIM 反向计算过程
+torch::Tensor
+fused_ssim_bw_CUDA(
+    float C1,
+    float C2,
+    torch::Tensor &img1,
+    torch::Tensor &img2,
+    torch::Tensor &dL_dmap,
+    torch::Tensor &dm_dmu1,
+    torch::Tensor &dm_dsigma1_sq,
+    torch::Tensor &dm_dsigma12
 );
