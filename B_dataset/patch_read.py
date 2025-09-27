@@ -16,7 +16,6 @@ class Patch_dataset(object):
         # 根据噪声模式调用相关函数
         if self.system_info['noise_mode'] == "rigid":
             self.patches = Patch_Rigid(self.system_info)
-
         # 总共训练的轮数
         self.total_step = self.system_info["total_step"]
         # 输出保存图片响应结果的路径

@@ -7,6 +7,7 @@ import torch.nn.functional as F
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
 
+from B_utils import Visualize_Tools
 from .cuda.gs_model.cuda_setup import GS_cuda_tools
 
 class GS_Model(nn.Module):
@@ -37,11 +38,13 @@ class GS_Model(nn.Module):
         self.gs_statics = torch.zeros([self.gs_numb], device=self.device)
         # 注册可学习参数
         self.register_params()
+        # 初始化可视化工具
+        self.vis_tools = Visualize_Tools(self.system_info, self.img_h, self.img_w)
 
     # 前向计算，输入是[-1, 1]的归一化图像坐标
     # 输入坐标格式：[B, H, W, 2]
     # step_r 是统一格式需求
-    def forward(self, xy, step_r=None):
+    def forward(self, xy, step_r=None, proj_gs_pix=None):
         cur_batch = xy.shape[0]
         cur_h, cur_w = xy.shape[1], xy.shape[2]
         # 给定每个高斯点的ID索引
@@ -68,6 +71,11 @@ class GS_Model(nn.Module):
                                                                         cur_h, cur_w,
                                                                         self.img_h, self.img_w,
                                                                         self.gs_ids)
+        
+        # 测试
+        # self.vis_tools.vis_gaussian_ball(self.gs_pos.detach()[], 
+        #                                  self.gs_conic.detach()[self.out_gs_id < self.gs_numb])
+        
         # 调整尺寸
         out_rgbs_reshape = out_rgbs.reshape(cur_batch, cur_h, cur_w, 3).permute(0, 3, 1, 2)
         # 约束范围

@@ -55,8 +55,8 @@ class Align_Optimizer(object):
         return optimizer
 
     # 为不同参数分配优化参数
-    def generate_optimizer_ENGS(self, model, lie_groups):
-        logging.info("Optimizer Type: ENGS ... ")
+    def generate_optimizer_ANGS(self, model, lie_groups):
+        logging.info("Optimizer Type: ANGS ... ")
         # 获取参数
         self.lr_pos = self.system_info['lr_pos']
         self.lr_rgb = self.system_info['lr_rgb']

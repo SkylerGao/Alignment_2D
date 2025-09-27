@@ -42,8 +42,8 @@ class Load_config():
         elif cfg_info["project"]["cfg_type"] == '3DGS':
             self.system_info = self.load_3DGS(cfg_info)
         
-        elif cfg_info["project"]["cfg_type"] == 'ENGS':
-            self.system_info = self.load_ENGS(cfg_info)
+        elif cfg_info["project"]["cfg_type"] == 'ANGS':
+            self.system_info = self.load_ANGS(cfg_info)
 
         else:
             print("Unsupport Data Type !!")
@@ -182,8 +182,8 @@ class Load_config():
         return self.system_info
 
     # 读取原始NeRF模式的参数
-    def load_ENGS(self, cfg_info):
-        logging.info("Current config: ENGS...")
+    def load_ANGS(self, cfg_info):
+        logging.info("Current config: ANGS...")
         ######################## 运行信息 ########################
         self.system_info['cfg_type'] = cfg_info['project']['cfg_type']
         self.system_info['exp_name'] = cfg_info['project']['exp_name']

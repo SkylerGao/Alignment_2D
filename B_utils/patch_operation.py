@@ -11,39 +11,90 @@ class Patch_Func:
     
     @classmethod
     # 对整幅图中的像素进行[-1,1]的归一化
-    def get_normalized_pixel_grid(cls, img_h, img_w):
-        y_range = ((torch.arange(img_h, dtype=torch.float32) + 0.5) / img_h * 2 - 1) * (img_h / max(img_h, img_w))
-        x_range = ((torch.arange(img_w, dtype=torch.float32) + 0.5) / img_w * 2 -1 ) * (img_w / max(img_h, img_w))
+    def image_pix_norm_grids(cls, img_h, img_w):
+        y_range = torch.arange(0., img_h) + 0.5
+        x_range = torch.arange(0., img_w) + 0.5
+        # 生成标准图像下的坐标阵列
         x_grid, y_grid = torch.meshgrid(x_range, y_range, indexing='xy') # [H,W]
-        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2)[None] # [1,HW,2]
+        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2)    # [HW,2]
+        # 比例系数
+        radio = 1. / max(img_h, img_w)
+        # 线性投影, 生成投影矩阵
+        proj_mat = torch.tensor([[2.*radio, 0., -img_w * radio],
+                                 [0., 2.*radio, -img_h * radio]])
+        # 对原始图像进行投影，投影到 [-1, 1]
+        hom_xy = cls.mat2hom(xy_grid)
+        # ([2, 3] @ [3, N].T).T
+        norm_xy = (proj_mat @ hom_xy.T).T
+        norm_xy = norm_xy[None]
 
-        return xy_grid
+        return norm_xy
+
+    @classmethod
+    # 对整幅图中的像素进行[-1,1]的归一化
+    def image_corners_norm_grids(cls, img_h, img_w):
+        y_range = torch.tensor([0., img_h]) + 0.5
+        x_range = torch.tensor([0., img_w]) + 0.5
+        # 生成标准图像下的坐标阵列
+        x_grid, y_grid = torch.meshgrid(x_range, y_range, indexing='xy') # [H,W]
+        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2)    # [HW,2]
+        # 比例系数
+        radio = 1. / max(img_h, img_w)
+        # 线性投影, 生成投影矩阵
+        proj_mat = torch.tensor([[2.*radio, 0., -img_w * radio],
+                                 [0., 2.*radio, -img_h * radio]])
+        # 对原始图像进行投影，投影到 [-1, 1]
+        hom_xy = cls.mat2hom(xy_grid)
+        # ([2, 3] @ [3, N].T).T
+        norm_xy = (proj_mat @ hom_xy.T).T
+        norm_xy = norm_xy[None]
+
+        return norm_xy
     
     @classmethod
     # # 生成标准截取区域的索引坐标 [B,HW,2], 对剪裁区域中的像素进行[-1,1]的归一化
-    def get_normalized_pixel_rect_crop(cls, img_h, img_w, p_h, p_w, p_n):
-        # 以中心区域为裁剪起始点
-        y_crop = torch.tensor([img_h//2- p_h//2, img_h//2 + p_h//2])+0.5
-        x_crop = torch.tensor([img_w//2- p_w//2, img_w//2 + p_w//2])+0.5
-        # 转为图像坐标索引
-        y_range = torch.arange(y_crop[0], y_crop[1]) - img_h/2
-        x_range = torch.arange(x_crop[0], x_crop[1]) - img_w/2
-        y_range = (y_range / img_h) * (img_h / (max(img_h, img_w))) 
-        x_range = (x_range / img_w) * (img_w / (max(img_h, img_w)))
-        # 取四个顶点
-        y_crop, x_crop = y_range[[0, -1]], x_range[[0, -1]]
-        # 生成四个顶点归一化坐标
-        x, y = torch.meshgrid([x_crop, y_crop], indexing='xy')
-        # [1, 4, 2]，顺序:[左上，右上，左下，右下]，格式:[x,y](w,h)
-        # 此处坐标定义和torch.nn.functional.grid_sample相同，左上角是[-1,-1]索引，右下角是[1,1]索引
-        xy_corners = torch.cat([x.reshape(-1, 1), y.reshape(-1, 1)], dim=1)[None, ...]
-        # 生成坐标, 注意索引类型是 xy
-        x_grid, y_grid = torch.meshgrid([x_range, y_range], indexing='xy')
-        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2) # [HW,2]
-        xy_grid = xy_grid.repeat(p_n, 1, 1) # [B,HW,2]        
-        # 图像坐标系中间区域的索引
-        return xy_corners, xy_grid 
+    def patch_pix_norm_grids(cls, img_h, img_w, p_h, p_w, p_n):
+        y_range = torch.arange(0., p_h) + 0.5
+        x_range = torch.arange(0., p_w) + 0.5
+        # 生成标准图像下的坐标阵列
+        x_grid, y_grid = torch.meshgrid(x_range, y_range, indexing='xy') # [H,W]
+        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2)    # [HW,2]
+        # 比例系数
+        radio = 1. / max(img_h, img_w)
+        # 线性投影, 生成投影矩阵
+        proj_mat = torch.tensor([[1.*radio, 0., -p_w * radio / 2.],
+                                 [0., 1.*radio, -p_h * radio / 2.]])
 
+        # 对原始图像进行投影，投影到 [-1, 1]
+        hom_xy = cls.mat2hom(xy_grid)
+        # ([2, 3] @ [3, N].T).T
+        norm_xy = (proj_mat @ hom_xy.T).T
+        norm_xy = norm_xy[None].repeat(p_n, 1, 1)
+
+        return norm_xy 
+
+    @classmethod
+    # 生成截取patch的四个顶点坐标 [B,4,2], 对剪裁区域中的像素进行[-1,1]的归一化
+    def patch_corners_norm_grids(cls, img_h, img_w, p_h, p_w, p_n):
+        y_range = torch.tensor([0., p_h]) + 0.5
+        x_range = torch.tensor([0., p_w]) + 0.5
+        # 生成标准图像下的坐标阵列
+        x_grid, y_grid = torch.meshgrid(x_range, y_range, indexing='xy') # [H,W]
+        xy_grid = torch.stack([x_grid, y_grid], dim=-1).reshape(-1,2)    # [HW,2]
+        # 比例系数
+        radio = 1. / max(img_h, img_w)
+        # 线性投影, 生成投影矩阵
+        proj_mat = torch.tensor([[1.*radio, 0., -p_w * radio / 2.],
+                                 [0., 1.*radio, -p_h * radio / 2.]])
+
+        # 对原始图像进行投影，投影到 [-1, 1]
+        hom_xy = cls.mat2hom(xy_grid)
+        # ([2, 3] @ [3, N].T).T
+        norm_xy = (proj_mat @ hom_xy.T).T
+        norm_xy = norm_xy[None].repeat(p_n, 1, 1)
+
+        return norm_xy 
+      
     @classmethod
     # 在sl空间生成随机扰动的坐标数据
     def generate_random_rigid_perturbation(cls, xy_corners, xy_grid, r_min, r_max, t_min, t_max, img_h, img_w, p_n, fix_first):
@@ -102,27 +153,68 @@ class Patch_Func:
 
         return regions_cutted
 
-    # @classmethod
-    # # 将归一化坐标[-1, 1]恢复成图像坐标
-    # def recover_norm2std_pix(cls, norm_grids, img_h, img_w, p_n):
-    #     # 归一化图像坐标系转到标准图像坐标系
-    #     xy_grid_img =  torch.stack([norm_grids[...,0] * max(img_h, img_w) / img_w,
-    #                                 norm_grids[...,1] * max(img_h, img_w) / img_h], dim=-1)
-    #     # 从图像坐标系转到像素坐标系
-    #     xy_grid_pix = corners_all[...,0] = (corners_all[...,0]/self.w*max(self.h,self.w)+1)/2*self.w-0.5
+    @classmethod
+    # 将归一化图像像素投影回patch的标准像素
+    # img_xy: [B, X, 2]
+    # se3: [B, 3]
+    def proj_pix_norm_img2patch(cls, img_xy, se3, p_h, p_w, img_h, img_w):
+        assert len(img_xy.shape) == 3
+        assert len(se3.shape) == 2
+        # 如果RT不是空
+        if se3 is not None:
+            tx, ty, rr = se3.split([1, 1, 1], dim=-1)
+            RT_mat = Patch_Func.se2_to_SE2(tx, ty, rr)
+            # RT: [B, 2, 3]
+            hom_xy = cls.mat2hom(img_xy)
+            RT_inv = cls.inv_SE2(RT_mat)
+            # [B, 2, 3] @ [1, N, 3]
+            xy = (RT_inv @ hom_xy.permute(0, 2, 1)).permute(0, 2, 1)
+        # 映射回patch
+        max_length = max(img_h, img_w)
+        # [B, N, 2]
+        xy = xy * max_length
+        # 加回中心
+        xy = xy + torch.tensor([[[p_w/2, p_h/2]]], device=img_xy.device)
+        # 恢复原始 patch 局部坐标
+        xy = xy - 0.5
 
-    #     return regions_cutted
-    
-    @staticmethod
-    def check_corners_in_range(corners, warp_pert, img_h, img_w): 
+        return xy
+
+    @classmethod
+    def check_corners_in_range(cls, corners, warp_pert, img_h, img_w): 
         # 根据生成的数据随机对四个顶点进行单应变换
         corners_all = Patch_Func.warp_grid_rigid(corners, warp_pert)
-        # 将归一化的坐标恢复成图像坐标系下的坐标
-        # 像素坐标 = 当前归一化坐标*比例系数*图像边长+图像边长/2-0.5
-        x_cord = corners_all[..., 0] * (max(img_h, img_w) / img_w) * img_w + img_w/2 - 0.5
-        y_cord = corners_all[..., 1] * (max(img_h, img_w) / img_h) * img_h + img_h/2 - 0.5
+        corners_image = Patch_Func.image_corners_norm_grids(img_h, img_w)
+        px_min, px_max, py_min, py_max = corners_all[..., 0].min(), corners_all[..., 0].max(), corners_all[..., 1].min(), corners_all[..., 1].max()
+        ix_min, ix_max, iy_min, iy_max = corners_image[..., 0].min(), corners_image[..., 0].max(), corners_image[..., 1].min(), corners_image[..., 1].max()
         
-        return (0<=x_cord).all() and (x_cord<img_w).all() and (0<=y_cord).all() and (y_cord<img_h).all()
+        return (ix_min <= px_min) and (px_max < ix_max) and (iy_min <= py_min) and (py_max < iy_max)
+    
+    # 旋转平移矩阵
+    # theta: [N, 1]
+    # tx: [N, 1]
+    # ty: [N, 1]
+    @classmethod
+    def se2_to_SE2(cls, tx, ty, theta):
+        # [N, 2, 2]
+        R_mat = cls.so2_to_SO2(theta)
+        # [N, 2, 1]
+        t = torch.cat([tx, ty], dim=-1)[..., None]
+        # [N, 2, 3]
+        RT_mat = torch.cat([R_mat, t], dim=-1)
+        return RT_mat
+
+    @classmethod
+    # inv_RT: [B, 2, 3]
+    def inv_SE2(cls, RT):
+        R = RT[:, :, :2]
+        t = RT[:, :, 2:]
+        # [B, 2, 2]
+        R_inv = R.permute(0, 2, 1)
+        # [B, 2, 1]
+        t_inv = -R_inv @ t   # -R^T t
+        RT_inv = torch.cat([R_inv, t_inv], dim=-1)  # 拼回 [2x3]
+        return RT_inv
     
     @staticmethod
     def degree2rad(in_degree):
@@ -130,20 +222,39 @@ class Patch_Func:
 
     @staticmethod
     def warp_grid_rigid(xy_grid, rigid_pert):
-        tt, rr = rigid_pert.split([2,1], dim=-1)
-        rot_mat = Patch_Func.so2_to_SO2(rr)
-        # 单映变换
-        # [N, X, 2]
-        rot_grid = xy_grid @ rot_mat.transpose(-2,-1)
-        batch = rot_grid.shape[0]
-        tt = tt.reshape(batch, 1, -1)
-        grid_final = rot_grid + tt
+        tx, ty, rr = rigid_pert.split([1, 1, 1], dim=-1)
+        RT_mat = Patch_Func.se2_to_SE2(tx, ty, rr)
+        xy_grid_hom = Patch_Func.mat2hom(xy_grid)
+        grid_final = (RT_mat @ xy_grid_hom.permute(0, 2, 1)).permute(0, 2, 1)
 
         return grid_final
     
     @staticmethod
-    def so2_to_SO2(theta): # [...,1]
-        thetax = torch.stack([torch.cat([theta.cos(),-theta.sin()],dim=-1),
-                              torch.cat([theta.sin(),theta.cos()],dim=-1)],dim=-2)
+    def so2_to_SO2(theta): # [..., 1]
+        thetax = torch.stack([torch.cat([theta.cos(), -theta.sin()], dim=-1),
+                              torch.cat([theta.sin(),  theta.cos()], dim=-1)], dim=-2)
         R = thetax
+        # [N, 2, 2]
         return R
+    
+    # 将矩阵变为增广矩阵
+    @staticmethod
+    # xy: [N, 2] 或者 [B, N, 2]
+    def mat2hom(xy):
+        in_shape = xy.shape
+        dev = xy.device
+        if (len(in_shape) == 2):
+            hom_mat = torch.cat([xy, torch.ones([xy.shape[0], 1], device=dev)], axis=-1)
+        elif (len(in_shape) == 3):
+            hom_mat = torch.cat([xy, torch.ones([xy.shape[0], xy.shape[1], 1], device=dev)], axis=-1)
+        else:
+            print("Size Error in hom mat !!!")
+            exit()
+
+        return hom_mat
+        
+
+if __name__ == "__main__":
+    corners_image = Patch_Func.image_corners_norm_grids(360, 480)
+    print(corners_image)
+    

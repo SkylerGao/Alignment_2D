@@ -29,7 +29,7 @@ class BARF_Model(nn.Module):
     # 前向计算，输入是[-1, 1]的归一化图像坐标
     # 输入坐标格式：[B, H, W, 2]
     # step_r 是统一格式需求
-    def forward(self, xy, step_r):
+    def forward(self, xy, step_r, proj_gs_pix=None):
         # 对输入数据进行正余弦编码
         feat = self.enc_func(xy, step_r)
         feat_start = feat.clone()

@@ -13,7 +13,7 @@ project:
     device: "cuda"
     # 是否将训练保存成视频文件
     # 开启该项会延长训练时间，但是会生成视频素材
-    video: True
+    video: False
     # 随机种子，可以控制初始化的状态
     random_seed: 2
 
@@ -27,7 +27,7 @@ experiment:
     density_step: 5000
     # 训练过程中保存预测图片的间隔轮数
     # 同时存储相应的评价指标计算结果
-    save_step: 100
+    save_step: 500
     # patch数量(最大支持10个) 
     patch_numb: 5
     # patch的大小(像素)
@@ -64,7 +64,7 @@ experiment:
 #################################### 模型配置 ####################################
 model:
     # 3D高斯随机初始化高斯球的数量
-    gs_numb: 30000
+    gs_numb: 20000
     # 间隔多少轮剪裁或者合并高斯点
     update_step: 200
     # 更新高斯点的梯度阈值

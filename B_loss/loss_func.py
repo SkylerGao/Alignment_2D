@@ -45,11 +45,15 @@ class Loss_Function(nn.Module):
             # loss_final = (1. - r_ssim) * loss_l1 + r_ssim * loss_ssim
             gt_patches = self.gt_patches
         
-        elif self.cur_type == "ENGS":
+        elif self.cur_type == "ANGS":
             # 生成当前进度下的能量图片
-            energy_patches = self.energy_tool.energy_control_images(step_r)
-            loss_final = self.loss_l2(pd_rgbs, energy_patches)
-            gt_patches = energy_patches
+            # numb_patch = pd_rgbs.shape[0]
+            # reshape_pd_rgbs = pd_rgbs.reshape(numb_patch, -1, 3)
+            # reshape_gt_rgbs = self.gt_patches.reshape(numb_patch, -1, 3)
+            # loss_final = self.loss_l2(reshape_pd_rgbs[:, :256, :], reshape_gt_rgbs[:, :256, :])
+            loss_final = self.loss_l2(pd_rgbs, self.gt_patches)
+            # gt_patches = energy_patches
+            gt_patches = self.gt_patches
 
         return loss_final, gt_patches
     

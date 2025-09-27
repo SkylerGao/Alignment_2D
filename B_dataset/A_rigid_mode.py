@@ -39,7 +39,7 @@ class Patch_Rigid(object):
         # self.noise: 添加噪声在se2空间中的数值
         self.warp_corners_norm, self.init_corners_norm, self.init_grids_norm, self.gt_patches, self.noise = self.get_noise_patches()
         # 生成标准的归一化图像坐标 [-1, 1], 尺寸[1, H*W, 2]
-        self.full_std_grids_norm = Patch_Func.get_normalized_pixel_grid(self.img_h, self.img_w)
+        self.full_std_grids_norm = Patch_Func.image_pix_norm_grids(self.img_h, self.img_w)
 
     # 读取图片的相关信息
     def load_img(self, path):
@@ -56,11 +56,9 @@ class Patch_Rigid(object):
     # 生成噪声 patch 坐标
     def get_noise_patches(self):
         # 初始化标准 patch 的坐标, corners:[1, 4, 2], std_grids:[B,P_H*P_W,2]
-        init_corners, init_std_grids = Patch_Func.get_normalized_pixel_rect_crop(self.img_h, 
-                                                                                self.img_w, 
-                                                                                self.p_h, 
-                                                                                self.p_w, 
-                                                                                self.patch_numb)
+        init_std_grids = Patch_Func.patch_pix_norm_grids(self.img_h, self.img_w, self.p_h, self.p_w, self.patch_numb)
+        # 初始化标准 corner 的坐标
+        init_corners = Patch_Func.patch_corners_norm_grids(self.img_h, self.img_w, self.p_h, self.p_w, self.patch_numb)
         # 生成加入干扰后的顶点和 patch 坐标, 坐标在图像坐标系下
         # self.corn_warp_norm: [N, 4, 2]
         # self.grid_warp_norm: [N, P_H*P_W, 2]
