@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from matplotlib.patches import Ellipse
+from matplotlib.widgets import Slider
 
 class Visualize_Tools():
     def __init__(self, system_info, img_h, img_w):
@@ -34,7 +35,7 @@ class Visualize_Tools():
         # [N, patch_numb]
         pad_gs_mask = gs_infos[:, :, 2][:, 0] > 0
         colors = torch.zeros([gs_pos.shape[0], 3])
-        colors[gs_cls0_mask] = torch.tensor([[150., 150., 150.]])
+        colors[gs_cls0_mask] = torch.tensor([[0., 0., 0.]])
         colors[gs_cls1_mask] = torch.tensor([[255., 128., 0.]])
         colors[gs_cls2_mask] = torch.tensor([[255., 105., 180.]])
         colors[pad_gs_mask] = torch.tensor([[255., 0., 0.]])
@@ -45,42 +46,38 @@ class Visualize_Tools():
         plt.show()
 
     # 专用函数绘图测试代码
-    def vis_gaussian_pos_with_new_data(self, new_pos, new_cls, new_in_tiles, new_pad):
+    def vis_gaussian_pos_with_new_data(self, gs_pos, ava_mask, new_cls, new_in_tiles, new_pad):
         plt.xlim(-1., 1.)
         plt.ylim(-1., 1.)
         gs_cls1_mask = new_cls == 1 # 单张图点
         gs_cls2_mask = new_cls > 1  # 共视域点
         # [N, patch_numb]
         pad_gs_mask = new_pad > 0
-        colors = torch.zeros([new_pos.shape[0], 3])
-        colors[gs_cls1_mask] = torch.tensor([[255., 128., 0.]])
-        colors[gs_cls2_mask] = torch.tensor([[255., 105., 180.]])
-        colors[pad_gs_mask] = torch.tensor([[255., 0., 0.]])
+        colors = torch.zeros([gs_pos.shape[0], 3])
+        # colors[gs_cls1_mask] = torch.tensor([[255., 128., 0.]])
+        # colors[gs_cls2_mask] = torch.tensor([[255., 105., 180.]])
+        # colors[pad_gs_mask] = torch.tensor([[255., 0., 0.]])
+        colors[ava_mask] = torch.tensor([[255., 128., 0.]]) # 橙色
         colors = (colors / 255.).cpu().numpy()
-        gs_pos_np = new_pos.cpu().numpy()
+        gs_pos_np = gs_pos.cpu().numpy()
         # 绘制高斯点
         self.ax.scatter(gs_pos_np[:, 0], gs_pos_np[:, 1], c=colors, s=1)
         plt.show()
 
     # 专用函数绘图测试代码
-    def vis_gaussian_pos_with_cat_tiles(self, gs_in_patch, cat_id_in_tiles, pad_block_numb):
-        # 选第0个patch可视化
-        choice_patch = 0
-        choice_tile = 255
+    def vis_gaussian_pos_with_cat_tiles(self, gs_in_patch, cat_id_in_tiles, pad_block_numb, choice_patch, choice_tile):
         gs_pos = gs_in_patch[choice_patch, ...]
         colors = torch.zeros([gs_pos.shape[0], 3])
-
+        sizes = torch.ones([gs_pos.shape[0], 1])
         mask = cat_id_in_tiles[choice_patch, choice_tile] > 0
         useful_gs_id = cat_id_in_tiles[choice_patch, choice_tile][mask]
         colors[useful_gs_id] = torch.tensor([[255., 0., 0.]])
-        # tile_gs_mask = ava_mask[useful_gs_id]
-        # colors[ava_mask] = torch.tensor([[255., 128., 0.]])
-        # # colors[ava_mask.cpu()][tile_gs_mask.cpu()] = torch.tensor([[255., 0., 0.]])
-        
+        sizes[useful_gs_id] = torch.tensor([[5.]])
+       
         colors = (colors / 255.).cpu().numpy()
         gs_pos_np = gs_pos.cpu().numpy()
         # 绘制高斯点
-        self.ax.scatter(gs_pos_np[:, 0], gs_pos_np[:, 1], c=colors, s=1)
+        self.ax.scatter(gs_pos_np[:, 0], gs_pos_np[:, 1], c=colors, s=sizes)
 
         # 添加网格
         grid_x = np.concatenate([np.arange(0 - pad_block_numb*16, self.patch_w + 1 + pad_block_numb*16, 16), np.array([self.patch_w])], axis=0)
@@ -90,6 +87,69 @@ class Visualize_Tools():
         self.ax.grid(True, color="blue", linewidth=1.0, linestyle="--", alpha=0.5)
 
         plt.show()
+    
+    # 专用函数绘图代码
+    def vis_sort_ID_for_pix(self, gs_in_patch, sorted_ids, sorted_dist, pad_block_numb, p_w, choice_patch = 0, choice_pix_x = 0, choice_pix_y = 0):
+        
+        gs_pos = gs_in_patch[choice_patch, ...]
+        pix_id = choice_pix_y * p_w + choice_pix_x
+
+        # 初始 choice_dist
+        init_dist = 0
+
+        # 初始颜色
+        colors = torch.zeros([gs_pos.shape[0], 3])
+        colors = (colors / 255.).cpu().numpy()
+
+        gs_pos_np = gs_pos.cpu().numpy()
+
+        # -------- 使用你已有的 self.ax 绘图 --------
+        self.scatter_gs = self.ax.scatter(gs_pos_np[:, 0], gs_pos_np[:, 1], c=colors, s=10)
+        self.scatter_pix = self.ax.scatter([choice_pix_x], [choice_pix_y], c='r', s=30)
+
+        # 添加网格
+        grid_x = np.concatenate([
+            np.arange(0 - pad_block_numb * 16, self.patch_w + 1 + pad_block_numb * 16, 16), 
+            np.array([self.patch_w])
+        ])
+        grid_y = np.concatenate([
+            np.arange(0 - pad_block_numb * 16, self.patch_h + 1 + pad_block_numb * 16, 16), 
+            np.array([self.patch_h])
+        ])
+        self.ax.set_xticks(grid_x)
+        self.ax.set_yticks(grid_y)
+        self.ax.grid(True, color="blue", linewidth=1.0, linestyle="--", alpha=0.5)
+
+        # -------- 在当前 Figure 里添加 slider --------
+        fig = self.ax.figure  # 用你现有的 figure
+        slider_ax = fig.add_axes([0.15, 0.05, 0.7, 0.03])  # 在底部添加 slider
+        max_dist = sorted_ids.shape[-1] - 1
+        self.slider = Slider(slider_ax, "numb_gs", 0, max_dist, valinit=init_dist, valstep=1)
+
+        # 更新函数
+        def update(val):
+            numb = int(self.slider.val)
+            cur_id = sorted_ids[choice_patch, pix_id, :numb]
+            cur_dist = sorted_dist[choice_patch, pix_id, :numb]
+            ava_mask = cur_id > 0
+            cur_id = cur_id[ava_mask]
+            cur_dist = cur_dist[ava_mask]
+            new_colors = torch.zeros([gs_pos.shape[0], 3])
+            new_colors[cur_id] = torch.tensor([[0., 100., 0.]])
+            new_colors = (new_colors / 255.).cpu().numpy()
+            self.scatter_gs.set_color(new_colors)
+            fig.canvas.draw_idle()
+
+            # print("\n CUR_ID:", cur_id)
+            # print("\n X:", gs_pos[cur_id][:, 0], "Y:", gs_pos[cur_id][:, 1])
+            # print("\n OUT_DIST:", cur_dist)
+            # print("\n DIST:", gs_pos[cur_id][:, 0]**2 + gs_pos[cur_id][:, 1]**2)
+            
+
+        self.slider.on_changed(update)
+
+        plt.show()
+
 
     def vis_gaussian_pos_pix(self, gs_pos, color='r'):
         # plt.xlim(0., self.patch_w)

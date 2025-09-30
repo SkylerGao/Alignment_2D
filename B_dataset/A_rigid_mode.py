@@ -25,6 +25,9 @@ class Patch_Rigid(object):
         # 平移系数,模拟RT变换中的T, 范围[-1.0, +1.0], 单位是尺度系数
         self.t_min = self.system_info["trans_min"]
         self.t_max = self.system_info["trans_max"]
+        # 是否添加平移和旋转噪声
+        self.add_rot = self.system_info['add_rot']
+        self.add_trans = self.system_info['add_trans']
         # 是否每次生成batch，第一个batch的都固定
         self.fix_first = self.system_info["fix_first"] 
         # 定义颜色
@@ -68,6 +71,7 @@ class Patch_Rigid(object):
                                                                                                     self.r_min, self.r_max, 
                                                                                                     self.t_min, self.t_max, 
                                                                                                     self.img_h, self.img_w,
+                                                                                                    self.add_rot, self.add_trans,
                                                                                                     self.patch_numb, 
                                                                                                     self.fix_first)
         # 从原始图像中剪裁出来目标区域

@@ -319,12 +319,13 @@ void gaussian_statistic_dist_and_ids_for_pixels_CUDA(
     int pix_numb_single = dist_in_pix.size(1);
     int max_gs_numb_in_pix = dist_in_pix.size(2);
     int tiles_numb = gs_id_in_tiles.size(1);
+    
     // 初始化缓存变量
     torch::Tensor gs_sort_id_buffer = torch::zeros({patch_numb, pix_numb_single, max_gs_numb_in_pix},
                                         torch::TensorOptions().dtype(torch::kInt32).device(torch::kCUDA));
     torch::Tensor gs_dist_buffer = torch::zeros({patch_numb, pix_numb_single, max_gs_numb_in_pix},
                                         torch::TensorOptions().dtype(torch::kFloat32).device(torch::kCUDA));
-
+    
     // printf("\nFW BLOCK 初始化 %u %u %u \n", blocks.x, blocks.y, blocks.z);
     // printf("\nFW GRIDS 初始化 %u %u %u \n", grids.x, grids.y, grids.z);
 

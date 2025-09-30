@@ -15,20 +15,20 @@ project:
     # 开启该项会延长训练时间，但是会生成视频素材
     video: False
     # 随机种子，可以控制初始化的状态
-    random_seed: 2
+    random_seed: 3
 #################################### 实验信息 ####################################
 experiment:
     # 噪声添加的模式，包括 "rigid", 暂未实现："Homography"
     noise_mode: "rigid"
     # 总训练轮数
-    total_step: 10000
+    total_step: 5000
     # 剪裁分裂删除等操作截止的轮数
     density_step: 5000
     # 训练过程中保存预测图片的间隔轮数
     # 同时存储相应的评价指标计算结果
     save_step: 500
     # patch数量(最大支持10个) 
-    patch_numb: 1
+    patch_numb: 5
     # patch的大小(像素)
     patch_h: 250
     patch_w: 250
@@ -40,12 +40,16 @@ experiment:
     trans_max: +0.1
     # 是否固定第一个标准框
     fix_first: True
+    # 是否添加旋转噪声
+    add_rot: True
+    # 是否添加平移噪声
+    add_trans: True
     # 学习速率
-    lr_rot: 0.0002
-    lr_trans: 0.0001
-    lr_rgb: 0.001
-    lr_opa: 0.001
-    lr_conic: 0.006
+    lr_rot: 0.001
+    lr_trans: 0.001
+    lr_rgb: 0.02
+    lr_opa: 0.02
+    lr_conic: 0.04
     lr_pos: 0.00015
     # 自定义的10种框框颜色
     box_colors:
@@ -63,7 +67,7 @@ experiment:
 #################################### 模型配置 ####################################
 model:
     # 初始化高斯锚点的数量
-    gs_numb: 20000
+    gs_numb: 30000
     # 间隔多少轮剪裁或者合并高斯点
     update_step: 200
     # 更新高斯点的梯度阈值

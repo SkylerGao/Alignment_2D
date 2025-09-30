@@ -51,7 +51,6 @@ class GS_Model(nn.Module):
         self.gs_ids = torch.arange(0, self.gs_numb, dtype=torch.int32, device=self.device)
         # 映射计算逻辑 [0, 1]
         self.gs_opa = torch.sigmoid(self.gs_opacity)
-        # self.gs_rgb = torch.sigmoid(self.gs_color)
         self.gs_rgb = self.gs_color
         # [-1, 1]
         self.gs_pos = self.act_gs_pos(self.img_h, self.img_w)

@@ -10,6 +10,7 @@ import torch.nn as nn
 import numpy as np
 
 from tqdm import tqdm
+from pathlib import Path
 
 from B_model import GS_Model
 from B_model import ANGS_Model
@@ -64,6 +65,7 @@ class Alignment_Engine(object):
         self.step_se3 = []
         # 可学习参数：刚体变换
         self.lie_groups = self.register_params_Rigid(self.device)        
+        
         # 例化模型, 并将相应的可学习参数放进优化器
         if self.system_info['cfg_type'] == "NeRF":
             self.model = NeRF_Model(self.system_info).to(self.device)
@@ -99,7 +101,7 @@ class Alignment_Engine(object):
             self.optimizer.zero_grad()
             step_r = step / self.total_step
             # 处理第一个刚体变换
-            self.handle_fix_first(self.fix_first)
+            self.handle_fix_first(self.fix_first)            
             pd_patches = self.model(self.init_grids, self.se2_tt, self.se2_rr, step_r, self.gt_noise)
             # 损失数值, 具体的计算过程在函数内部
             loss_value, gt_patches_processed = self.loss_func(pd_patches, step_r)
@@ -172,9 +174,10 @@ class Alignment_Engine(object):
 
     # 注册可学习参数
     def register_params_Rigid(self, device):
-        # 初始化可学习参数
+        # 初始化可学习参数        
         self.se2_rr = nn.Parameter(torch.zeros((self.patch_numb, 1), device=device, requires_grad=True))
         self.se2_tt = nn.Parameter(torch.zeros((self.patch_numb, 2), device=device, requires_grad=True))
+
         # 学习速率
         self.tt_lr = self.system_info["lr_trans"]
         self.rr_lr = self.system_info["lr_rot"]
@@ -244,6 +247,12 @@ class Alignment_Engine(object):
                                                                                gt_batches_cpu)
 
         return final_board, img_save_path
+    
+    # 保存高斯的PLY文件
+    @torch.no_grad()
+    def save_gs_ply(self, step):
+        save_path = os.path.join(Path(self.patch_data.save_path), Path("results_{}.ply".format(step)))
+        self.model.save_ply(save_path)
 
     # 生成重建的评估结果
     # list_patches: 长度为N的list, 尺寸 N * [N, 3, H, W]

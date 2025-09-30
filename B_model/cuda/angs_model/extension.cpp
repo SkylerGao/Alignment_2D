@@ -17,10 +17,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.def("gaussian_statistic_numb_for_tiles", &gaussian_statistic_numb_for_tiles_CUDA);
     m.def("gaussian_statistic_id_for_tiles", &gaussian_statistic_id_for_tiles_CUDA);
     m.def("gaussian_statistic_dist_and_ids_for_pixels", &gaussian_statistic_dist_and_ids_for_pixels_CUDA);
+    m.def("gaussian_statistic_dist_and_ids_for_tiles", &gaussian_statistic_dist_and_ids_for_tiles_CUDA);
     m.def("broadcast_id_to_pixels", &broadcast_id_to_pixels_CUDA);
     m.def("gaussian_cat_id_for_tiles", &gaussian_cat_id_for_tiles_CUDA);
     m.def("render_images_fw", &render_images_fw_CUDA);
     m.def("render_images_bw", &render_images_bw_CUDA);
-    // m.def("fused_ssim_fw", &fused_ssim_fw_CUDA);
-    // m.def("fused_ssim_bw", &fused_ssim_bw_CUDA);
 }

@@ -208,6 +208,8 @@ class Load_config():
         self.system_info['trans_max'] = cfg_info['experiment']['trans_max']
         self.system_info['fix_first'] = cfg_info['experiment']['fix_first']
         self.system_info['box_colors'] = cfg_info['experiment']['box_colors']
+        self.system_info['add_rot'] = cfg_info['experiment']['add_rot']
+        self.system_info['add_trans'] = cfg_info['experiment']['add_trans']
         self.system_info['lr_rot'] = cfg_info['experiment']['lr_rot']
         self.system_info['lr_trans'] = cfg_info['experiment']['lr_trans']
         self.system_info['lr_rgb'] = cfg_info['experiment']['lr_rgb']

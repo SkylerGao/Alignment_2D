@@ -71,7 +71,7 @@ __global__ void Render_CUDA_FW(
         //     printf("QQQQ %f %f %f %f \n", cur_gs_xy.x, cur_gs_xy.y, cur_pix_xy.x, cur_pix_xy.y);
 
         // 开始计算
-        float2 dist = {(cur_gs_xy.x - cur_pix_xy.x) / 250, (cur_gs_xy.y - cur_pix_xy.y) / 250};
+        float2 dist = {(cur_gs_xy.x - cur_pix_xy.x), (cur_gs_xy.y - cur_pix_xy.y)};
         float power = -0.5f * (cur_conic_inv_x * dist.x * dist.x + cur_conic_inv_z * dist.y * dist.y) - cur_conic_inv_y * dist.x * dist.y;
         if (power > 0.0f) continue;
         float alpha = min(0.99f, cur_opa * exp(power));
@@ -295,7 +295,7 @@ __global__ void Render_CUDA_BW(
         // 拿当前高斯的2D的坐标
         const float2 cur_gs_xy = gs_pos[batch_idx * total_gs_numb + cur_gs_id];
         // 计算偏移量
-        const float2 dist = {(cur_gs_xy.x - cur_pix_xy.x) / 250, (cur_gs_xy.y - cur_pix_xy.y) / 250};
+        const float2 dist = {(cur_gs_xy.x - cur_pix_xy.x), (cur_gs_xy.y - cur_pix_xy.y)};
         // 拿当前高斯点的协方差
         const float cur_conic_inv[3] = {gs_conic_inv[3*cur_gs_id + 0], gs_conic_inv[3*cur_gs_id + 1], gs_conic_inv[3*cur_gs_id + 2]};
         // 拿当前高斯点的颜色

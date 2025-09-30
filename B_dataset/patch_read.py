@@ -75,7 +75,7 @@ class Patch_dataset(object):
         final_cat = torch.cat([frame_cat, patches_cat], dim=-1)
         # 保存
         save_path = os.path.join(Path(self.save_path), Path("results_{}.png".format(cur_step)))
-    
+        
         return final_cat, save_path
 
     # 保存图片集成视频

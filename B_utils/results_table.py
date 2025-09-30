@@ -3,7 +3,7 @@ import lpips
 import warnings
 
 from prettytable import PrettyTable
-from B_loss import Fused_SSIM
+from fused_ssim import fused_ssim
 
 class Evaluate_Table(object):
     def __init__(self, system_info):
@@ -41,7 +41,7 @@ class Evaluate_Table(object):
             # [B, 3, H, W]
             cur_batch_pd = img_pd[ii]
             cur_psnr_score  = self.psnr_score(cur_batch_pd, img_gt)
-            cur_ssim_score = Fused_SSIM.apply(0.01 ** 2, 0.03 ** 2, cur_batch_pd.contiguous()[:1], img_gt.contiguous()[:1]).mean()
+            cur_ssim_score = fused_ssim(cur_batch_pd.contiguous(), img_gt.contiguous()).mean()
 
             for jj in range(self.patch_numb):
                 batch_lpips_score = self.lpips_score(cur_batch_pd[jj], img_gt[jj])

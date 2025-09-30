@@ -97,7 +97,7 @@ class Patch_Func:
       
     @classmethod
     # 在sl空间生成随机扰动的坐标数据
-    def generate_random_rigid_perturbation(cls, xy_corners, xy_grid, r_min, r_max, t_min, t_max, img_h, img_w, p_n, fix_first):
+    def generate_random_rigid_perturbation(cls, xy_corners, xy_grid, r_min, r_max, t_min, t_max, img_h, img_w, add_rr, add_tt, p_n, fix_first):
         rigid_pert_all = []
         if (r_min < -180.) or (r_max > 180):
             logging.info("Theta Param Out of Range [-180.0, +180.0] !!!")
@@ -112,12 +112,23 @@ class Patch_Func:
         progress_bar = tqdm(total = p_n, desc='Generating Rigid Noise:', 
                             bar_format='{desc} |{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt} {postfix}]', ncols=80)
         for i in range(p_n):
-            # 二维旋转R的构造数据
-            warp_pert_theta = torch.zeros([1]).uniform_(r_min, r_max)
-            # 二维旋转T的构造数据   
-            warp_pert_tt = torch.zeros([2]).uniform_(t_min, t_max)
+            # 添加旋转
+            if add_rr:
+                # 二维旋转R的构造数据
+                warp_pert_theta = torch.zeros([1]).uniform_(r_min, r_max)
+            else:
+                warp_pert_theta = torch.zeros([1])
+            
+            # 添加平移
+            if add_tt:
+                # 二维旋转T的构造数据   
+                warp_pert_tt = torch.zeros([2]).uniform_(t_min, t_max)
+            else:
+                warp_pert_tt = torch.zeros([2])
+
             # 合并所有数据, 先平移后旋转
             warp_pert_cur = torch.cat([warp_pert_tt, warp_pert_theta], dim=0)
+            
             # 如果生成的数据不在图像内，就重新生成，直到满足条件为止
             while not cls.check_corners_in_range(xy_corners, warp_pert_cur, img_h, img_w):
                 warp_pert_theta = torch.zeros([1]).uniform_(r_min, r_max)

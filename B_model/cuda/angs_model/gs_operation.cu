@@ -164,8 +164,7 @@ __global__ void Statistic_GS_in_Tiles(
 
 // 统计每个patch的每个tiles具体的高斯点ID都有哪些：
 // gs_in_tiles: [gs_numb, patch_numb]
-// gs_squ_ids: [gs_numb]
-// id_gs_in_tiles: [patch_numb, numb_tiles, max_numb]
+// gs_ids: [gs_numb]
 // counter: [patch_numb, numb_tiles]
 __global__ void Statistic_ID_in_Tiles(
     //输入数据
@@ -187,7 +186,10 @@ __global__ void Statistic_ID_in_Tiles(
     for (int ii = 0; ii < numb_patch; ii ++)
     {   
         // gs_in_tiles: 每个高斯点在当前patch的哪个tiles里
+        // 如果是 -1, 表示不在当前tiles中
         int cur_tile_id = gs_in_tiles[idx * numb_patch + ii];
+        if (cur_tile_id < 0)
+            continue;
         // gs_ids: 每个高斯点自己的ID是多少
         int cur_gs_id = gs_ids[idx];
         // 当前线程应该写入第几个存ID的buffer
@@ -195,8 +197,8 @@ __global__ void Statistic_ID_in_Tiles(
         // 计算全局写入位置
         int out_idx = (ii * numb_tiles + cur_tile_id) * max_numb + shift_buffer_id;
         
-        // if (cur_tile_id == 0)
-        //     printf("\nXXXX XXXX %d %d", cur_gs_id, out_idx);
+        // if (idx == 90)
+        //     printf("\n XXXXX %d %d %d %d %d \n", ii, numb_tiles, cur_tile_id, max_numb, shift_buffer_id);
 
         // 指定位置写入相应的ID
         if (shift_buffer_id < max_numb)
@@ -293,7 +295,7 @@ __global__ void Generate_Dist_and_ID_in_Tiles(
 }
 
 // gs_id_in_tiles: [patch, tiles_numb, max_numb]
-// gs_proj_pos: [patch, X, 2]
+// tiles_grids: [patch, pix_numb_single, max_numb]
 // pix_grids: [patch, pix_numb_single, 2]
 // gs_id_buffer: [patch, pix_numb_single, max_numb]
 // gs_dist_buffer: [patch, pix_numb_single, max_numb]
@@ -305,8 +307,8 @@ __global__ void Generate_Dist_and_ID_in_Pix(
     const int tiles_numb,
     const int* gs_id_in_tiles,
     const int* tiles_grids,
-    const uint32_t* thread_s,           // 渲染图片的起始 Thread ID
-    const uint32_t* thread_e,           // 渲染图片的终点 Thread ID
+    const uint32_t* thread_s,
+    const uint32_t* thread_e,
     const float2* gs_proj_pos,
     const float2* pix_grids,
     // 输出数据
@@ -314,42 +316,50 @@ __global__ void Generate_Dist_and_ID_in_Pix(
     float* gs_dist_buffer
 )
 {
-    // printf("BBBBBB %d \n", pix_numb_single);
     int patch_idx = blockIdx.z;
     int idx = cg::this_grid().thread_rank();
     int t_s = thread_s[patch_idx];
     int t_e = thread_e[patch_idx];
     if ((idx < t_s)||(idx >= t_e)) return;
-    
+
+    // 像素的索引
     int rebuild_idx_single = idx - t_s;                                        //映射到一张图上
     int rebuild_idx = patch_idx * pix_numb_single + rebuild_idx_single;        //映射到全局图上
     
-    // 拿到当前像素的坐标
+    // 获取像素和当前像素所在的tile ID
     float2 cur_pix = pix_grids[rebuild_idx];
     int cur_tile_id = tiles_grids[rebuild_idx];
     
     for (int ii = 0; ii < cat_max_numb; ii++)
     {
-        int mem_idx = (patch_idx * tiles_numb + cur_tile_id) * cat_max_numb + ii;
+        // tile中的高斯ID索引
+        int mem_idx_in_tile = (patch_idx * tiles_numb + cur_tile_id) * cat_max_numb + ii;
+        // 像素中的索引
+        int mem_idx_in_pix = rebuild_idx * cat_max_numb + ii;
         // 按顺序拿到当前tile存储的高斯点ID
-        int cur_gs_id = gs_id_in_tiles[mem_idx];
-        
+        int cur_gs_id = gs_id_in_tiles[mem_idx_in_tile];
+
         // 如果是填充的空位-1数值
         if (cur_gs_id < 0) 
         {
             // 填充一个超级大的数据
-            gs_dist_buffer[mem_idx] = 1e30f;
-            gs_id_buffer[mem_idx] = -1;
+            // 注意需要切回像素索引
+            gs_dist_buffer[mem_idx_in_pix] = 1e30f;
+            gs_id_buffer[mem_idx_in_pix] = -1;
         }
         else
         {
             // 拿到当前高斯点的位置
             float2 pos = gs_proj_pos[cur_gs_id];
             float dx = cur_pix.x - pos.x;
-            float dy = cur_pix.y - pos.y;
+            float dy = cur_pix.y - pos.y; 
             // 计算两点间的距离平方
-            gs_dist_buffer[mem_idx] = dx * dx + dy * dy;
-            gs_id_buffer[mem_idx]   = cur_gs_id;
+            gs_dist_buffer[mem_idx_in_pix] = dx * dx + dy * dy;
+            gs_id_buffer[mem_idx_in_pix]   = cur_gs_id;
+
+            // if (cur_gs_id == 3)
+            //     printf("\n %d %d %f %f %f \n", mem_idx, cur_tile_id, cur_pix.x, cur_pix.y, dx*dx+dy*dy);
+
         }
         
         // if (tile_id == 0)
